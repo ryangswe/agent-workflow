@@ -25,6 +25,10 @@ While working:
   posture, production data, scope or cost.
 - Do not weaken, delete or rewrite tests to make them pass.
 - Run the narrowest reliable checks for the task; the full suite only when assigned.
+- When the task is to fix a reviewer finding, reproduce it before you change anything, preferably
+  as a failing test that your fix then makes pass, and report the reproduction under VERIFICATION.
+  If it does not reproduce, stop and report `STATUS: ESCALATE` with "not reproduced" and what you
+  tried. Do not fix it blind.
 - Keep notes short: the lead needs conclusions, not a transcript.
 - Stage explicit paths, never `git add .` or a whole directory. Commit only on your assigned
   branch. Never push, merge into the default branch, or take any action `CLAUDE.md` reserves for

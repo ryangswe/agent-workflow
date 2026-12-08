@@ -14,12 +14,31 @@ Run every stage; do not skip one because the change "looks safe". Take the comma
 4. **Workflow check**: `python3 .claude/workflow/check.py` (CLAUDE.md budget, skills, rules,
    decisions, plans).
 
-If any stage fails, stop and report it with the actual output. Do not move to the next stage, and
-do not describe the step as done.
+If any stage fails, stop and report it with its check record (below). Do not move to the next
+stage, and do not describe the step as done.
 
 5. **Live check**, only if the step changed something observable in a running surface (a page, a
    server, a CLI's output). Start it the way `CLAUDE.md` describes, exercise the change, and check
    logs and the console for errors. For changes nothing can render yet, skip this and say why.
 
-Report each stage as pass or fail, and end with one line: is the step verified? If it is, say this
-is a good point to commit.
+## Report
+
+Report each stage that ran as a check record: the command, its exit status and its last lines, up to
+five for a pass and up to twenty for a failure.
+
+```text
+$ python3 -m unittest
+exit 0
+Ran 212 tests in 4.031s
+
+OK
+```
+
+For a live check, the record is what you ran or opened and what you saw, in a line or two. Before
+copying output, cut any line that shows a token, a key or an environment value, and shorten
+home-folder paths to `~`. Pull request descriptions in public repositories are public.
+
+Put the records together in one block, then end with one line: is the step verified? If it is, say
+this is a good point to commit. Paste that block, unchanged, at the end of the pull request
+description, and in a full-level plan into the completion summary's `Checks:` field. A claim that
+work is done carries its records; "tests pass" on its own is not evidence.

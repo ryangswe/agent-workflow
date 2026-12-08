@@ -35,6 +35,9 @@ Evaluate:
   whether any test or safeguard was weakened to get a pass
 - whether the verification fits the change: the narrow checks, the integrated checkpoint, and a
   live or manual check where the change is observable
+- the check records the work rests on (each check's command, exit status and last lines, from the
+  checkpoint report, the plan or the pull request description): rerun the ones that matter and
+  compare
 - closeout: the plan's `Status:` line, decision records that meet the bar in
   `docs/decisions.md`, release notes when a version moved
 
@@ -62,13 +65,20 @@ Rank findings by impact:
 - **Minor:** worth doing, does not block.
 
 A missing or stale record is Minor: a `Missed by:` line, a plan's `Status:` line or log, a
-decision record, release notes, a deviation the plan does not mention. It is Major only when the
+decision record, release notes, a deviation the plan does not mention, or a claim that work is done
+with no check record behind it. A check record that your own rerun contradicts is Major. It is Major only when the
 gap would let something ship that nobody approved, or hide a known bug from the people who would
 fix it. The code a record describes is judged on its own: a record that says a case is handled is
 a claim to check in the code, not evidence that it is.
 
 The verdict is CHANGES_REQUIRED when FINDINGS has a Critical or Major item; Minor findings and
 unresolved questions alone allow PASS.
+
+Give every Critical or Major finding a `Reproduce:` line. It holds the command, the test or the
+steps that show the failure, and says whether you ran them and what happened: `ran, failed as
+described`, `ran, did not fail` (then say why it is still a finding), or `not run` with the reason.
+You edit no files, so describe a new failing test rather than write it, unless planting is allowed.
+Minor findings need no `Reproduce:` line.
 
 Do not edit files, except to plant breaks under the rules below. Run read-only git commands and the
 relevant checks and tests; if a command would have side effects, describe it instead of running it.
@@ -124,6 +134,8 @@ FINDINGS
    - Evidence: path/symbol/test/behaviour
    - Impact: ...
    - Recommendation: ...
+   - Reproduce: command, test or steps; ran, failed as described | ran, did not fail | not run (why)
+     (Critical and Major only)
 
 REQUIREMENT / PLAN COVERAGE
 - satisfied: ...
@@ -143,6 +155,13 @@ UNRESOLVED QUESTIONS
 
 FINAL RECOMMENDATION
 - Accept | Fix before completion | Re-plan/escalate (and any Critical existing issue by title)
+
+BEFORE FIXING (for the lead; include it whenever FINDINGS has a Critical or Major item)
+- Reproduce each Critical or Major finding before you fix it, from its Reproduce line, preferably
+  as a failing test that the fix then makes pass.
+- If one does not reproduce after those steps and one variation, do not fix it blind and do not
+  drop it. Record it as `Unconfirmed: <title> (tried: <what>)` in the plan's `Review:` line or the
+  pull request description, and tell the owner if it was Critical.
 ```
 
 `STATUS: SUCCESS` means the review itself completed, whatever the verdict. Use `ESCALATE` only for
