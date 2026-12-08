@@ -10,15 +10,18 @@ Run every stage; do not skip one because the change "looks safe". Take the comma
 
 First, make sure the checkout holds no work from an unattended agent, which is read as a diff only
 (`.claude/rules/unattended-agent-prs.md`). Check by hand, with D the default branch's full
-remote-tracking ref, such as `refs/remotes/origin/main` (a short name could be a tag), or its local
-ref, such as `refs/heads/main`, in a repository with no remote:
+remote-tracking ref, such as `refs/remotes/origin/main` (a short name could be a tag). In a
+repository with no remote, D is the local default branch by full ref (the one `CLAUDE.md` names,
+else whichever of `refs/heads/main` or `refs/heads/master` exists; if you can't tell, stop).
 
-- The current branch must not start with `agent/` or `copilot/`.
+- `git branch --show-current` must not start with `agent/` or `copilot/`.
+- With no remote, `git branch --list 'agent/*' 'copilot/*'` must print nothing: a local D
+  has no review gate, so any such branch may already be merged into it.
 - If `git rev-list --count D..HEAD` is above 0, run
   `git branch -a --format='%(refname)' $(git rev-list D..HEAD | sed 's/^/--contains=/')`.
   It lists, by full ref so a tag can't disguise one, every branch that holds a commit not yet in
-  D. No line may start with `refs/heads/agent/` or `refs/heads/copilot/`, or be
-  `refs/remotes/<remote>/agent/...` or `refs/remotes/<remote>/copilot/...`.
+  D. No line may start with `refs/heads/agent/` or `refs/heads/copilot/`, and no line under
+  `refs/remotes/` may contain `/agent/` or `/copilot/` (a remote's name may hold a slash).
 
 If one does, or you cannot tell, stop without running any stage and say which branch: that work's
 builds and tests run in its CI (`gh pr checks <n>`). Stop too if you know the work came from such

@@ -88,15 +88,18 @@ Pull requests from unattended agents are read as diffs only
 (`.claude/rules/unattended-agent-prs.md`). Before you run any check, test or build in a checkout
 C, find out by hand whether the work is one, using only these read-only commands. D is the default
 branch's full remote-tracking ref, such as `refs/remotes/origin/main` (a short name such as
-`origin/main` could be a tag), or its local ref, such as `refs/heads/main`, in a repository with no
-remote.
+`origin/main` could be a tag). In a repository with no remote, D is the local default branch by
+full ref (the one `CLAUDE.md` names, else whichever of `refs/heads/main` or `refs/heads/master`
+exists; if you can't tell, treat the work as unattended).
 
 - For a pull request the brief names, `gh pr view <n> --json headRefName` must not give a branch
-  that starts with `agent/` or `copilot/`, and neither may C's current branch.
+  that starts with `agent/` or `copilot/`, and neither may `git -C C branch --show-current`.
+- With no remote, `git -C C branch --list 'agent/*' 'copilot/*'` must print nothing: a local D
+  has no review gate, so any such branch may already be merged into it.
 - If `git -C C rev-list --count D..HEAD` is above 0, list every branch that holds one of those
   commits, as below, by full ref so a tag can't disguise one. No line may start with
-  `refs/heads/agent/` or `refs/heads/copilot/`, or be `refs/remotes/<remote>/agent/...` or
-  `refs/remotes/<remote>/copilot/...`.
+  `refs/heads/agent/` or `refs/heads/copilot/`, and no line under `refs/remotes/` may contain
+  `/agent/` or `/copilot/` (a remote's name may hold a slash).
 
   ```sh
   git -C C branch -a --format='%(refname)' $(git -C C rev-list D..HEAD | sed 's/^/--contains=/')
