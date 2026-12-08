@@ -36,12 +36,15 @@ import tempfile
 import time
 
 CAP_SECONDS = 120         # all checks together, per run
+PER_CHECK_SECONDS = 60    # any one check
 DEADLINE_SECONDS = 170    # the whole hook run; the wired hook timeout is 180
 GIT_TIMEOUT = 10
 KILL_WAIT = 5
 STALE_SECONDS = 12 * 3600  # older state is not trusted: a fresh baseline at the next edit
 PRUNE_SECONDS = 7 * 86400
 LOCK_STALE_SECONDS = 300
+LOCK_BIRTH_SECONDS = 10   # an empty lock this young is still being written by its owner
+RESERVE_SECONDS = 20      # kept back from the deadline for the fingerprints and the kill wait
 PASS_LINES, FAIL_LINES = 5, 20
 
 # A check's state, as section 1 of the kit hooks plan defines it.
@@ -111,6 +114,15 @@ def fingerprint():
     return h.hexdigest()
 
 
+def safe_fingerprint():
+    """The fingerprint, or None when git fails or is too slow. None matches nothing, so the checkout
+    then counts as changed, as section 1 of the plan says."""
+    try:
+        return fingerprint()
+    except Exception:
+        return None
+
+
 def state_dir():
     rel = _git("rev-parse", "--git-path", "claude-stop-checks").decode().strip()
     path = rel if os.path.isabs(rel) else os.path.join(CHECKOUT, rel)
@@ -168,10 +180,15 @@ def try_lock(path):
         except FileExistsError:
             try:
                 with open(path) as f:
-                    pid = int(f.read().strip() or 0)
+                    text = f.read().strip()
                 age = time.time() - os.stat(path).st_mtime
-            except (OSError, ValueError):
-                pid, age = 0, LOCK_STALE_SECONDS + 1
+            except FileNotFoundError:
+                continue  # released meanwhile: try again
+            except OSError:
+                return False
+            pid = int(text) if text.isdigit() else 0
+            if not pid and age < LOCK_BIRTH_SECONDS:
+                return False  # created but not yet written: its owner is alive
             if pid and _pid_alive(pid) and age < LOCK_STALE_SECONDS:
                 return False
             try:
@@ -256,11 +273,18 @@ def run_check(check, timeout):
 
 
 def budgets(checks, available):
-    """Per-check timeouts, scaled down so that together they fit the cap and the time left."""
+    """Per-check timeouts: each at most PER_CHECK_SECONDS, then scaled down so that together they fit
+    the cap and the time left. The flag says whether any configured timeout was cut."""
+    clamped = [min(c["timeout_seconds"], PER_CHECK_SECONDS) for c in checks]
     limit = max(0.0, min(CAP_SECONDS, available))
-    total = sum(c["timeout_seconds"] for c in checks)
+    total = sum(clamped)
     scale = min(1.0, limit / total) if total else 1.0
-    return [c["timeout_seconds"] * scale for c in checks], scale < 1.0
+    cut = scale < 1.0 or any(c["timeout_seconds"] > PER_CHECK_SECONDS for c in checks)
+    return [t * scale for t in clamped], cut
+
+
+def time_left(started):
+    return DEADLINE_SECONDS - (time.time() - started) - RESERVE_SECONDS
 
 
 def _notice(lines):
@@ -312,9 +336,13 @@ def cmd_baseline(data, started):
         if fresh():
             return 0
         prune(directory)
-        timeouts, scaled = budgets(checks, DEADLINE_SECONDS - (time.time() - started) - 15)
+        timeouts, scaled = budgets(checks, time_left(started))
         results, failing = {}, []
         for check, timeout in zip(checks, timeouts):
+            timeout = min(timeout, time_left(started))
+            if timeout < 1:
+                results[check["command"]] = UNKNOWN
+                continue
             outcome = run_check(check, timeout)
             if outcome["passed"]:
                 results[check["command"]] = GREEN
@@ -324,7 +352,7 @@ def cmd_baseline(data, started):
                 results[check["command"]] = FAILING_FROM_START
                 failing.append(check["name"])
         write_state(state_path, {"version": 1, "checks": checks, "results": results,
-                                 "fingerprint": fingerprint()})
+                                 "fingerprint": safe_fingerprint()})
         notes = []
         if failing:
             notes.append(f"{', '.join(failing)} already failing when this session started to edit; "
@@ -358,23 +386,27 @@ def cmd_stop(data, started):
         results = dict(state.get("results") or {})
         if time.time() - state.get("updated", 0) >= STALE_SECONDS:
             results = {cmd: UNKNOWN for cmd in results}
-        before = fingerprint()
-        if before == state.get("fingerprint"):
+        before = safe_fingerprint()
+        if before is not None and before == state.get("fingerprint"):
             return 0
         checks = state.get("checks") or []
         if [c["command"] for c in checks] != [c["command"] for c in checks_now]:
             notes.append("stop_checks changed during this session; the commands from its start ran, "
                          "and the new ones run from the next session.")
-        timeouts, scaled = budgets(checks, DEADLINE_SECONDS - (time.time() - started) - 15)
+        timeouts, scaled = budgets(checks, time_left(started))
         if scaled:
             notes.append("The configured timeouts were cut to fit the time cap.")
         active = bool(data.get("stop_hook_active"))
         holds, mark = [], before
         for check, timeout in zip(checks, timeouts):
             command, previous = check["command"], results.get(check["command"], UNKNOWN)
+            timeout = min(timeout, time_left(started))
+            if timeout < 1:
+                notes.append(f"{check['name']} skipped: the run was out of time.")
+                continue
             outcome = run_check(check, timeout)
-            after = fingerprint()
-            if after != mark:
+            after = safe_fingerprint()
+            if after is not None and mark is not None and after != mark:
                 notes.append(f"{check['name']} changed files git can see; ignore them in .gitignore "
                              "so the checks can tell your changes from theirs.")
             mark = after
@@ -389,6 +421,9 @@ def cmd_stop(data, started):
                 notes.append(f"{check['name']} fails after passing earlier; it can hold a later turn.")
             elif previous == REPORTED:
                 notes.append(f"{check['name']} still fails; it held the session once already.")
+            elif previous == UNKNOWN:
+                notes.append(f"{check['name']} fails ({outcome['record'].splitlines()[1]}); it hasn't "
+                             "passed yet in this session, so it doesn't hold the session.")
             else:
                 notes.append(f"{check['name']} still fails ({outcome['record'].splitlines()[1]}); "
                              "it was failing before, so it doesn't hold the session.")
@@ -396,6 +431,8 @@ def cmd_stop(data, started):
         write_state(state_path, state)
         if holds:
             print("\n\n".join(holds), file=sys.stderr)
+            if notes:
+                print("\nAlso: " + " ".join(notes), file=sys.stderr)
             print("\nA check that passed earlier in this session now fails. Fix it before you finish. "
                   "If you stopped on purpose with the work unfinished, for example to ask the owner "
                   "something, for an approval or for a handoff, say so in one line and stop. If the "

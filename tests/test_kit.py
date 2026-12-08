@@ -338,6 +338,16 @@ class SyncTests(unittest.TestCase):
         self.repo.kit("sync", "--apply")  # and a later sync does not wire them back
         self.assertEqual(self.hooks(), hooks)
 
+    def test_a_hand_changed_entry_for_an_excluded_guard_is_reported(self) -> None:
+        path = self.repo.path / ".claude/settings.json"
+        settings = json.loads(path.read_text())
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "python3 .claude/hooks/guard-default-branch.py"
+        path.write_text(json.dumps(settings))
+        (self.repo.path / ".claude/hooks/guard-default-branch.py").unlink()
+        self.repo.kit("exclude", ".claude/hooks/guard-default-branch.py")
+        out = self.repo.kit("sync", "--apply").stdout
+        self.assertIn("REVIEW    .claude/settings.json: the branch guard is excluded", out)
+
     def deny(self) -> list:
         settings = json.loads((self.repo.path / ".claude/settings.json").read_text())
         return settings.get("permissions", {}).get("deny", [])
@@ -438,8 +448,10 @@ class CheckTests(unittest.TestCase):
         for value, message in (([], "non-empty list"),
                                ([{"name": "t"}], "non-empty 'command'"),
                                ([{"name": "t", "command": "x", "timeout_seconds": 0}], "positive"),
-                               ([{"name": "a", "command": "x", "timeout_seconds": 100},
-                                 {"name": "b", "command": "y", "timeout_seconds": 30}], "over the 120s cap")):
+                               ([{"name": "t", "command": "x", "timeout_seconds": 61}], "over 60s"),
+                               ([{"name": "a", "command": "x", "timeout_seconds": 60},
+                                 {"name": "b", "command": "y", "timeout_seconds": 60},
+                                 {"name": "c", "command": "z", "timeout_seconds": 1}], "over the 120s cap")):
             self.set_stop_checks(value)
             self.assertIn(message, self.failures())
 
@@ -723,6 +735,25 @@ class WorkspaceGuardTests(unittest.TestCase):
         out = self.kit("check-workspace-guard")
         self.assertEqual(out.returncode, 1)
         self.assertIn("is missing", out.stdout)
+
+    def test_a_linked_settings_file_stays_a_link(self) -> None:
+        real = self.ws / "dotfiles/settings.json"
+        real.parent.mkdir()
+        real.write_text(json.dumps({"model": "x"}))
+        (self.ws / "user").mkdir()
+        (self.ws / "user/settings.json").symlink_to(real)
+        self.assertEqual(self.kit("install-workspace-guard").returncode, 0)
+        self.assertTrue((self.ws / "user/settings.json").is_symlink())
+        self.assertIn("PreToolUse", json.loads(real.read_text())["hooks"])
+
+    def test_malformed_hooks_are_refused_without_a_traceback(self) -> None:
+        settings = self.ws / "user/settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"hooks": []}))
+        out = self.kit("install-workspace-guard")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(json.loads(settings.read_text()), {"hooks": []})
 
     def test_invalid_user_settings_change_nothing(self) -> None:
         settings = self.ws / "user/settings.json"

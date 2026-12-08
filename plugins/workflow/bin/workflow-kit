@@ -193,11 +193,18 @@ def _unwire(event_groups: list, commands: set) -> bool:
     return removed
 
 
+def _left_wired(groups: list, script: str) -> bool:
+    return any(script in h.get("command", "") for g in groups for h in g.get("hooks", []))
+
+
 def _wire_stop_checks(hooks: dict, excluded: set, notes: list) -> None:
     pre, stop = hooks.setdefault("PreToolUse", []), hooks.setdefault("Stop", [])
     if STOP_FILE in excluded:
         if _unwire(pre, {BASELINE_COMMAND}) | _unwire(stop, {STOP_COMMAND}):
             notes.append("merged   .claude/settings.json (Stop checks unwired: the repo excluded them)")
+        if _left_wired(pre + stop, "stop-checks.py"):
+            notes.append("REVIEW    .claude/settings.json: the Stop checks are excluded but a hook this repo "
+                         "wrote still runs stop-checks.py; remove it by hand")
         return
     for event, groups, entry, command in (("PreToolUse", pre, BASELINE_HOOK, BASELINE_COMMAND),
                                           ("Stop", stop, STOP_HOOK, STOP_COMMAND)):
@@ -239,6 +246,9 @@ def merge_settings(target: Path, settings: dict, write: bool = True, excluded=()
     if GUARD_FILE in excluded:
         if _unwire(pre, {GUARD_COMMAND}):
             notes.append("merged   .claude/settings.json (branch guard unwired: the repo excluded it)")
+        if _left_wired(pre, "guard-default-branch.py"):
+            notes.append("REVIEW    .claude/settings.json: the branch guard is excluded but a hook this repo "
+                         "wrote still runs it, and blocks every edit once the script is gone; remove it by hand")
     elif not groups:
         pre.append(json.loads(json.dumps(GUARD_HOOK)))
         notes.append("merged   .claude/settings.json (branch guard hook added)")
@@ -463,7 +473,7 @@ def cmd_exclude(target: Path, paths: list[str]) -> int:
         lock["files"].pop(path, None)
         print(f"excluded  {path}: sync will leave it alone (delete it yourself if unwanted)")
         if path in (GUARD_FILE, STOP_FILE):
-            print(f"NOTE      run `workflow-kit sync --apply` to remove its wiring from {SETTINGS}")
+            print(f"NOTE      run `workflow-kit sync --apply` to remove the kit's wiring for it from {SETTINGS}")
     write_lock(target, lock)
     return 0
 
@@ -502,6 +512,9 @@ def _read_json_object(path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("it does not hold a JSON object")
+    hooks = data.get("hooks", {})
+    if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse", []), list):
+        raise ValueError('its "hooks" is not an object of lists')
     return data
 
 
@@ -511,6 +524,7 @@ def _workspace_guard_wired(settings: dict) -> bool:
 
 
 def cmd_install_workspace_guard(settings_path: Path, hooks_dir: Path) -> int:
+    settings_path = Path(os.path.realpath(settings_path))  # write through a link, not over it
     try:
         first = settings_path.read_bytes() if settings_path.exists() else b""
         settings = _read_json_object(settings_path)

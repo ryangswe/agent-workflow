@@ -22,7 +22,7 @@ Checks:
 - docs/plans/README.md, if present: its "Active plans" list agrees with each dated plan's
   `Status:` line (a closed plan is not listed; an open one is).
 - "stop_checks" in .claude/workflow.json, if present: a non-empty list of checks, each with a
-  name, a command and a positive timeout_seconds, adding up to no more than the Stop checks' cap.
+  name, a command and a positive timeout_seconds of at most 60, adding up to no more than 120.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ INDEX_LINE = re.compile(r"^- (\d{4}-\d{2}(?:-\d{2})?) — ")
 HEADING = re.compile(r"^## (\d{4}-\d{2}(?:-\d{2})?) — ")
 TERMINAL = re.compile(r"^(Done|Closed|Superseded|Shelved)\b", re.I)
 STOP_CHECKS_CAP_SECONDS = 120  # CAP_SECONDS in .claude/hooks/stop-checks.py
+STOP_CHECK_MAX_SECONDS = 60    # PER_CHECK_SECONDS there
 
 
 class Report:
@@ -241,6 +242,8 @@ def check_stop_checks(cfg: dict, r: Report) -> None:
         timeout = check.get("timeout_seconds", 60)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
             r.fail("stop_checks", f"check {i} needs a positive 'timeout_seconds'")
+        elif timeout > STOP_CHECK_MAX_SECONDS:
+            r.fail("stop_checks", f"check {i} has a timeout over {STOP_CHECK_MAX_SECONDS}s; pick a quicker check")
         else:
             total += timeout
     if total > STOP_CHECKS_CAP_SECONDS:

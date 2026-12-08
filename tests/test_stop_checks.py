@@ -243,6 +243,26 @@ class StopChecksTests(unittest.TestCase):
         lock.unlink()
         self.assertEqual(self.stop().returncode, 2)
 
+    def test_an_empty_lock_that_is_still_being_written_counts_as_held(self) -> None:
+        self.baseline()
+        self.flag(1)
+        lock = self.state_file().with_suffix(".lock")
+        lock.write_text("")
+        self.assertEqual(self.stop().returncode, 0)
+        old = time.time() - 60
+        os.utime(lock, (old, old))  # an empty lock left behind long ago is taken over
+        self.assertEqual(self.stop().returncode, 2)
+
+    def test_stale_state_and_an_edit_take_a_fresh_baseline(self) -> None:
+        self.baseline()
+        state = json.loads(self.state_file().read_text())
+        state["updated"] = time.time() - 13 * 3600
+        self.state_file().write_text(json.dumps(state))
+        before = self.run_count()
+        self.baseline()
+        self.assertEqual(self.run_count(), before + 1)
+        self.assertGreater(json.loads(self.state_file().read_text())["updated"], time.time() - 60)
+
     def test_a_second_baseline_waits_for_the_first(self) -> None:
         self.configure([self.flag_check(extra="sleep 2; ")])
         first = subprocess.Popen([sys.executable, str(self.hook), "baseline"], stdin=subprocess.PIPE,
@@ -276,6 +296,15 @@ class StopChecksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("timed out", self.notice(result))
 
+    def test_a_timeout_also_ends_the_checks_child_processes(self) -> None:
+        pid_file = self.tmp / "grandchild.pid"
+        self.configure([self.flag_check(timeout=1, extra=f"sleep 30 & echo $! > {pid_file}; wait; ")])
+        self.assertEqual(self.baseline().returncode, 0)
+        pid = int(pid_file.read_text())
+        time.sleep(0.5)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
     def test_a_child_that_keeps_the_output_open_does_not_keep_the_hook_waiting(self) -> None:
         self.configure([self.flag_check(extra="(sleep 30 &); ")])
         self.flag(0)
@@ -299,6 +328,27 @@ class StopChecksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)  # the saved command still passes
         self.assertIn("stop_checks changed during this session", self.notice(result))
 
+    def load_hook(self):
+        spec = importlib.util.spec_from_file_location("stop_checks_under_test", self.hook)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_a_failing_fingerprint_still_saves_the_baseline_and_counts_as_changed(self) -> None:
+        mod = self.load_hook()
+
+        def broken():
+            raise RuntimeError("git timed out")
+
+        mod.fingerprint = broken
+        payload = {"session_id": SESSION, "tool_input": {"file_path": str(self.repo / "flag")}}
+        for _ in range(3):
+            mod.cmd_baseline(payload, time.time())
+        self.assertEqual(self.run_count(), 1)
+        self.assertTrue(self.state_file().exists())
+        self.flag(1)
+        self.assertEqual(mod.cmd_stop({"session_id": SESSION}, time.time()), 2)
+
     def test_timeouts_over_the_cap_are_scaled_down(self) -> None:
         spec = importlib.util.spec_from_file_location("stop_checks", HOOK)
         mod = importlib.util.module_from_spec(spec)
@@ -306,7 +356,10 @@ class StopChecksTests(unittest.TestCase):
         checks = [{"timeout_seconds": 100}, {"timeout_seconds": 100}]
         timeouts, scaled = mod.budgets(checks, 1000)
         self.assertTrue(scaled)
+        self.assertEqual(timeouts, [mod.PER_CHECK_SECONDS] * 2)  # each one capped first
         self.assertAlmostEqual(sum(timeouts), mod.CAP_SECONDS)
+        timeouts, scaled = mod.budgets([{"timeout_seconds": 50}] * 3, 1000)
+        self.assertAlmostEqual(sum(timeouts), mod.CAP_SECONDS)  # then the total
         timeouts, scaled = mod.budgets(checks, 30)  # slow git calls left 30 s before the deadline
         self.assertAlmostEqual(sum(timeouts), 30)
         timeouts, scaled = mod.budgets([{"timeout_seconds": 10}], 1000)

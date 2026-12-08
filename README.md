@@ -134,7 +134,7 @@ Light suits small or rarely changed projects; full suits multi-session programme
 updates them and never overwrites a local edit. When both the repository and the kit changed a
 file, `sync` shows the diff; merge by hand and run `workflow-kit resolve <path>`. To opt out of a
 managed file, delete it and run `workflow-kit exclude <path>`; for a hook, `sync --apply` then removes
-its wiring from `.claude/settings.json`. **Seeded** files (`CLAUDE.md`, the
+the kit's wiring for it from `.claude/settings.json`, and reports any wiring the repository wrote itself. **Seeded** files (`CLAUDE.md`, the
 decisions docs, `docs/plans/README.md`, `.claude/workflow.json`) are written once and belong to the
 repository; `sync` never rewrites or restores them.
 
@@ -184,7 +184,7 @@ check, commit). `status`, `sync [--apply] [--level full]`, `resolve` and `exclud
   loaded or checked.
 - The plans' active list agrees with each plan's `Status:` line.
 - `stop_checks`, if set, is a list of checks with a name, a command and a timeout, adding up to no
-  more than 120 seconds.
+  more than 60 seconds each and 120 in all.
 
 Budgets, the branch guard's exempt folders and the Stop checks live in `.claude/workflow.json`.
 
@@ -204,8 +204,8 @@ the checks:
 
 The checks first run at the session's first edit, before it lands, and the result is the session's
 baseline. They must be a fixed set (not "the tests for the changed files"), write no file git can
-see, and be safe to run while another copy of them runs in the same checkout. All of them together
-get at most 120 seconds. The hook needs a POSIX system and does nothing elsewhere.
+see, and be safe to run while another copy of them runs in the same checkout. Each gets at most 60
+seconds, and all of them together at most 120. The hook needs a POSIX system and does nothing elsewhere.
 
 The branch guard is a backstop for an agent that means to follow `CLAUDE.md`, not a security
 boundary: it parses simple shell commands and fails open. Protect the default branch on the
