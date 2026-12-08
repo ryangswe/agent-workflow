@@ -24,8 +24,9 @@ this section. -->
 - **Size the task first, and say which lane in one line.** A *small change* (a few files, easy to
   revert, and no change to a shared contract, security or privacy posture, or product behaviour)
   takes the short lane: branch, change, `/checkpoint`, one `reviewer` pass, then a pull request
-  whose description ends with a `Decision:` line if one was made. No plan, no decisions-record
-  entry, no closeout. Anything bigger, or a small change that grows, takes the full process.
+  whose description ends with the checkpoint's check records and a `Decision:` line if one was
+  made. No plan, no decisions-record entry, no closeout. Anything bigger, or a small change that
+  grows, takes the full process.
   A `Decision:` line is promoted to the decisions record only if a later session could reopen it.
 - For large milestones, write the plan to `docs/plans/YYYY-MM-DD-<slug>.md` from
   `docs/plans/_template.md`, so a fresh session can execute it from the file alone. Keep its
@@ -86,13 +87,17 @@ profiles) and what a new worktree lacks, or delete this comment if none. -->
   a third attempt; a worker reports ESCALATE instead.
 - Before declaring non-trivial work done, run `reviewer` with fresh context on the plan and the
   diff. Passing tests are not proof. Fix the material findings, re-run the checks.
+- Reproduce a Critical or Major finding before fixing it, preferably as a failing test. One that
+  won't reproduce is recorded as `Unconfirmed: <title> (tried: <what>)` in the plan's `Review:`
+  line, or in the pull request description when there is no plan, never dropped.
 - Ending a session mid-task, switching topic, or past ~300–400k tokens: run `/handoff` (the
   `handoff` skill). It records state in the repository and prints a short prompt for the next
   session. Don't let a conversation be the only place work's state lives.
 - Weekly, at a handoff, or when `.claude/worktrees/` piles up: run `/gc` (the `gc` skill) to remove
   worktrees and branches whose work is already in the default branch.
 - **Close out:** the plan's `Status:` line and the active list; the execution log compressed into
-  the completion summary; decision lines that meet the index bar; a short summary for the owner.
+  the completion summary, with the checkpoint's check records in its `Checks:` field and in the pull
+  request description; decision lines that meet the index bar; a short summary for the owner.
 - **Bugs already on the default branch:** the fix's PR description carries one `Missed by:` line
   per bug, naming the check that should have caught it, and the fix adds that check (review
   checklist 7).

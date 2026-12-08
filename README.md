@@ -60,8 +60,9 @@ flowchart TB
 
 At either level, a small change (a few files, easy to revert, no shared contract, security or
 product-behaviour change) takes a short lane: branch, `/checkpoint`, one review, a pull request
-with a `Decision:` line if one was made. No plan, no decisions-record entry, no closeout. The
-ceremony is for work that can go wrong expensively, not for every edit.
+whose description ends with the checkpoint's check records and a `Decision:` line if one was made.
+No plan, no decisions-record entry, no closeout. The ceremony is for work that can go wrong
+expensively, not for every edit.
 
 Each agent's model and effort come from its agent file's `model:` and `effort:` lines; the lead
 runs on Opus.
