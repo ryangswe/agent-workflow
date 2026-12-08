@@ -21,6 +21,8 @@ Checks:
   `live, indexed`, and every claim names an index line.
 - docs/plans/README.md, if present: its "Active plans" list agrees with each dated plan's
   `Status:` line (a closed plan is not listed; an open one is).
+- "stop_checks" in .claude/workflow.json, if present: a non-empty list of checks, each with a
+  name, a command and a positive timeout_seconds, adding up to no more than the Stop checks' cap.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ STATUS = re.compile(
 INDEX_LINE = re.compile(r"^- (\d{4}-\d{2}(?:-\d{2})?) — ")
 HEADING = re.compile(r"^## (\d{4}-\d{2}(?:-\d{2})?) — ")
 TERMINAL = re.compile(r"^(Done|Closed|Superseded|Shelved)\b", re.I)
+STOP_CHECKS_CAP_SECONDS = 120  # CAP_SECONDS in .claude/hooks/stop-checks.py
 
 
 class Report:
@@ -219,6 +222,32 @@ def check_plans(root: Path, r: Report) -> None:
             r.fail("plans", f"{name} is open ({s[:30]}) but missing from the active list")
 
 
+def check_stop_checks(cfg: dict, r: Report) -> None:
+    if "stop_checks" not in cfg:
+        return
+    checks = cfg["stop_checks"]
+    if not isinstance(checks, list) or not checks:
+        r.fail("stop_checks", "must be a non-empty list (or leave the key out to turn the checks off)")
+        return
+    total = 0.0
+    for i, check in enumerate(checks, 1):
+        if not isinstance(check, dict):
+            r.fail("stop_checks", f"check {i} must be an object")
+            continue
+        for field in ("name", "command"):
+            value = check.get(field)
+            if not isinstance(value, str) or not value.strip():
+                r.fail("stop_checks", f"check {i} needs a non-empty {field!r}")
+        timeout = check.get("timeout_seconds", 60)
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+            r.fail("stop_checks", f"check {i} needs a positive 'timeout_seconds'")
+        else:
+            total += timeout
+    if total > STOP_CHECKS_CAP_SECONDS:
+        r.fail("stop_checks", f"timeouts add up to {total:g}s, over the {STOP_CHECKS_CAP_SECONDS}s cap; "
+               "pick a quicker subset")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
@@ -231,6 +260,7 @@ def main() -> int:
     check_rules(root, r)
     check_decisions(root, cfg, r)
     check_plans(root, r)
+    check_stop_checks(cfg, r)
     for failure in r.failures:
         print(f"FAIL {failure}")
     if not r.failures:

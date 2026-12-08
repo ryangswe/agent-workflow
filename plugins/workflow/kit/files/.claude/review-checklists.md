@@ -101,8 +101,8 @@ a pointer, writes a manifest or index, or changes a step of an operator procedur
 ## 4. Security and privacy
 
 Use when the diff touches sign-in, tokens, sessions, permissions or user data, adds a log line,
-error message or request that carries user data, a token or a path, publishes something, or adds
-third-party code.
+error message or request that carries user data, a token or a path, publishes something, adds
+third-party code, or changes a hook or the `stop_checks` in `.claude/workflow.json`.
 
 1. Is every input from outside (a message, URL, file, request or stored value) validated
    before use, not cast?
@@ -112,6 +112,9 @@ third-party code.
    query string, a Referer header, a status command's output or a published file?
 4. Are new permissions, origins or network destinations needed, and as narrow as they can be?
 5. Is copied or newly added third-party code under a compatible licence, from a pinned source?
+6. Does the diff change a hook, its wiring in `.claude/settings.json`, or a `stop_checks` command?
+   Those run on the developer's machine with their credentials and without a permission prompt, so
+   read each command as code that will run there.
 
 ## 5. Compatibility and migrations
 

@@ -62,6 +62,16 @@
       "executable": true
     },
     {
+      "target": ".claude/hooks/stop-checks.py",
+      "source": ".claude/hooks/stop-checks.py",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "executable": true
+    },
+    {
       "target": ".claude/workflow/check.py",
       "source": ".claude/workflow/check.py",
       "mode": "managed",

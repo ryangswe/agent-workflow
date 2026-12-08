@@ -16,6 +16,14 @@ Files outside this repo (scratchpad, other checkouts, memory) are never blocked,
 gitignored scratch directories listed under "branch_guard_exempt" in .claude/workflow.json. Any
 unexpected failure exits 0: a broken guard must degrade to "no guard", never to "no edits".
 
+Workspace mode (`guard-default-branch.py --workspace`): the same rules for any repository that
+carries the kit and wires this guard, found from each call's target rather than from where this
+script lives. `workflow-kit install-workspace-guard` copies the script to the user's hooks folder
+and wires it in the user's settings with that flag, so a session started outside a repository, or
+in one repository while it edits another, is guarded too. A repository qualifies when its main
+checkout has .claude/workflow.lock.json that doesn't exclude this guard and a .claude/settings.json
+that wires it. Every other folder passes, as do bare repositories and submodules.
+
 Known gaps: shell writes (sed -i, cat >>) are not judged, only commits and pushes are, so a shell
 write on main is caught when it is committed. The command parser follows `git -C <dir>` and a
 leading `cd <dir> &&`; anything cleverer (eval, scripts, aliases) passes. This hook is a backstop
@@ -52,6 +60,32 @@ def _current_branch(directory: str) -> str:
     return branch
 
 
+def _kit_checkout(directory: str):
+    """Workspace mode: the top level of the checkout holding `directory`, if its repository carries
+    the kit and wires this guard; otherwise None."""
+    def rev_parse(*args):
+        return subprocess.run(["git", "-C", directory, "rev-parse", *args],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+    top = rev_parse("--show-toplevel")
+    common = rev_parse("--path-format=absolute", "--git-common-dir")
+    if not top or not common:
+        return None
+    common = os.path.realpath(common if os.path.isabs(common) else os.path.join(directory, common))
+    if os.path.basename(common) != ".git":
+        return None  # a bare repository or a submodule
+    main = os.path.dirname(common)
+    try:
+        with open(os.path.join(main, ".claude", "workflow.lock.json")) as f:
+            lock = json.load(f)
+        with open(os.path.join(main, ".claude", "settings.json")) as f:
+            wired = "guard-default-branch.py" in f.read()
+    except Exception:
+        return None
+    if not wired or ".claude/hooks/guard-default-branch.py" in (lock.get("excluded") or []):
+        return None
+    return os.path.realpath(top)
+
+
 def _exempt_dirs(repo: str) -> list:
     try:
         with open(os.path.join(repo, ".claude", "workflow.json")) as f:
@@ -69,11 +103,19 @@ def _block(message: str) -> int:
     return 2
 
 
-def _check_edit(tool_input: dict, repo: str) -> int:
+def _check_edit(tool_input: dict, repo) -> int:
+    """`repo` is this script's repository, or None in workspace mode."""
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
     if not file_path:
         return 0
     real_file = os.path.realpath(file_path)
+    if repo is None:
+        nearest = os.path.dirname(real_file)
+        while not os.path.isdir(nearest) and os.path.dirname(nearest) != nearest:
+            nearest = os.path.dirname(nearest)
+        repo = _kit_checkout(nearest)
+        if repo is None:
+            return 0
     if not real_file.startswith(repo + os.sep):
         return 0
     # Gitignored scratch the repo lists in .claude/workflow.json ("branch_guard_exempt"):
@@ -151,7 +193,8 @@ def _push_targets_default(args: list, branch: str) -> bool:
     return False
 
 
-def _check_bash(tool_input: dict, cwd: str, repo: str) -> int:
+def _check_bash(tool_input: dict, cwd: str, repo) -> int:
+    """`repo` is this script's repository, or None in workspace mode."""
     command = tool_input.get("command") or ""
     if "git" not in command or ("commit" not in command and "push" not in command):
         return 0  # fast path: most shell commands never reach git
@@ -159,7 +202,11 @@ def _check_bash(tool_input: dict, cwd: str, repo: str) -> int:
         if sub not in ("commit", "push"):
             continue
         real_dir = os.path.realpath(directory)
-        if not _inside(real_dir, repo) or not os.path.isdir(real_dir):
+        if not os.path.isdir(real_dir):
+            continue
+        if repo is not None and not _inside(real_dir, repo):
+            continue
+        if repo is None and _kit_checkout(real_dir) is None:
             continue
         branch = _current_branch(real_dir)
         if sub == "commit" and branch in DEFAULT_BRANCHES:
@@ -180,8 +227,9 @@ def main() -> int:
     try:
         data = json.load(sys.stdin)
         tool_input = data.get("tool_input") or {}
-        # The repo this guard protects = the repo the script lives in.
-        repo = os.path.realpath(
+        # The repo this guard protects = the repo the script lives in, except in workspace mode,
+        # where each call's target names its own repository.
+        repo = None if "--workspace" in sys.argv[1:] else os.path.realpath(
             os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
         if data.get("tool_name") == "Bash":
             return _check_bash(tool_input, data.get("cwd") or os.getcwd(), repo)
