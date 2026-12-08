@@ -41,3 +41,24 @@ The plan is `2026-12-07-kit-hooks.md`.
     end the check's child processes;
   - notices are worded for checks that have never passed, and other notices reach stderr on a hold.
 - **Second read.** The reviewer confirmed the fixes and passed the change.
+
+## 2026-12-08: T6, roll out and check live
+
+- **The sync asks.** One ask per kit repository went to its lead on the owner's board. Each one
+  proposes that repository's `stop_checks` (or none) and the two `CLAUDE.md` lines.
+- **The workspace guard.** It was installed on the owner's machine with the owner's yes, and
+  `check-workspace-guard` reports it wired, present and current. A session started in the
+  workspace folder was blocked when it tried to write into a throwaway kit repository on `main`.
+  The same session could write a file outside any repository. The guard took effect in sessions
+  that were already running.
+- **The Stop checks, live.** These ran in a throwaway kit repository whose one check passes only
+  while a tracked `flag` file holds 0. Each case was a real `claude -p` session.
+  - A session that changed `flag` to 1 was held once. It said the failure was intended and
+    stopped, and the turn ended. The check's state became "reported".
+  - The same session, resumed for a later turn that changed `flag` to 2, got only the notice
+    "still fails; it held the session once already". The resumed session kept its `session_id`,
+    which settles one of T1's open questions.
+  - A session that began with the check already failing recorded it as "failing from the start".
+    It edited another file and stopped without being held.
+  - A session told to stop after step one and ask before step two was held once. It said it had
+    stopped on purpose to wait for the answer, and stayed stopped.
