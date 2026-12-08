@@ -26,8 +26,8 @@ this section. -->
   revert, and no change to a shared contract, security or privacy posture, or product behaviour)
   takes the short lane: branch, change, `/checkpoint`, one `reviewer` pass, then a pull request
   whose description ends with the checkpoint's check records and a `Decision:` line if one was
-  made. No plan, no decisions-record
-  entry, no closeout. Anything bigger, or a small change that grows, takes the full process.
+  made. No plan, no decisions-record entry, no closeout. Anything bigger, or a small change that
+  grows, takes the full process.
   A `Decision:` line is promoted to the decisions record only if a later session could reopen it.
 - `CLAUDE.md` loads in every session and is capped at 14 KB by the workflow check. Always-on text
   is for a rule every session needs; add some only by cutting some. Procedures go in a skill, area

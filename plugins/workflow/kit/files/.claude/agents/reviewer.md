@@ -66,10 +66,11 @@ Rank findings by impact:
 
 A missing or stale record is Minor: a `Missed by:` line, a plan's `Status:` line or log, a
 decision record, release notes, a deviation the plan does not mention, or a claim that work is done
-with no check record behind it. A check record that your own rerun contradicts is Major. It is Major only when the
-gap would let something ship that nobody approved, or hide a known bug from the people who would
-fix it. The code a record describes is judged on its own: a record that says a case is handled is
-a claim to check in the code, not evidence that it is.
+with no check record behind it. It is Major only when the gap would let something ship that nobody
+approved, or hide a known bug from the people who would fix it. A check record that your own rerun
+contradicts is always Major, because it claims a result the work does not have. The code a record
+describes is judged on its own: a record that says a case is handled is a claim to check in the
+code, not evidence that it is.
 
 The verdict is CHANGES_REQUIRED when FINDINGS has a Critical or Major item; Minor findings and
 unresolved questions alone allow PASS.

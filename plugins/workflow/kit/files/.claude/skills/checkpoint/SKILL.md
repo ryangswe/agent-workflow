@@ -23,7 +23,8 @@ stage, and do not describe the step as done.
 
 ## Report
 
-Report each stage that ran as a check record: the command, its exit status and its last lines, up to
+For a stage skipped because `CLAUDE.md` names no command for it, write one line saying so. Report
+each stage that ran as a check record: the command, its exit status and its last lines, up to
 five for a pass and up to twenty for a failure.
 
 ```text

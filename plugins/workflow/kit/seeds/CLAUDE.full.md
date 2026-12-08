@@ -25,8 +25,8 @@ this section. -->
   revert, and no change to a shared contract, security or privacy posture, or product behaviour)
   takes the short lane: branch, change, `/checkpoint`, one `reviewer` pass, then a pull request
   whose description ends with the checkpoint's check records and a `Decision:` line if one was
-  made. No plan, no decisions-record
-  entry, no closeout. Anything bigger, or a small change that grows, takes the full process.
+  made. No plan, no decisions-record entry, no closeout. Anything bigger, or a small change that
+  grows, takes the full process.
   A `Decision:` line is promoted to the decisions record only if a later session could reopen it.
 - For large milestones, write the plan to `docs/plans/YYYY-MM-DD-<slug>.md` from
   `docs/plans/_template.md`, so a fresh session can execute it from the file alone. Keep its
@@ -89,7 +89,7 @@ profiles) and what a new worktree lacks, or delete this comment if none. -->
   diff. Passing tests are not proof. Fix the material findings, re-run the checks.
 - Reproduce a Critical or Major finding before fixing it, preferably as a failing test. One that
   won't reproduce is recorded as `Unconfirmed: <title> (tried: <what>)` in the plan's `Review:`
-  line, never dropped.
+  line, or in the pull request description when there is no plan, never dropped.
 - Ending a session mid-task, switching topic, or past ~300–400k tokens: run `/handoff` (the
   `handoff` skill). It records state in the repository and prints a short prompt for the next
   session. Don't let a conversation be the only place work's state lives.
