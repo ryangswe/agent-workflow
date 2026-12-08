@@ -18,7 +18,7 @@ flowchart TB
   handoff["<b>Handoff prompt</b><br/>at most 10 lines<br/><i>one session</i>"]:::file
   theme["<b>docs/decisions/theme.md</b><br/>the why, rejected options<br/><i>read on demand</i>"]:::agent
   claude["<b>CLAUDE.md</b><br/>rules for this repo · 14 KB cap<br/><i>always loaded</i>"]:::lead
-  rules["<b>skills · agents · rules</b><br/>procedures, area rules<br/><i>read on demand</i>"]:::agent
+  rules["<b>skills · agents · rules</b><br/>procedures, area rules<br/><i>read on demand; a rule<br/>with no paths: always</i>"]:::agent
 
   chat -- "a decision a later<br/>session could reopen" --> index
   chat -- "progress,<br/>next step" --> plan

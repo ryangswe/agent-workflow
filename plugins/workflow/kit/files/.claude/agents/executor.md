@@ -24,7 +24,9 @@ While working:
 - Do not silently change architecture, public behaviour, contracts, compatibility, security
   posture, production data, scope or cost.
 - Do not weaken, delete or rewrite tests to make them pass.
-- Run the narrowest reliable checks for the task; the full suite only when assigned.
+- Run the narrowest reliable checks for the task; the full suite only when assigned. Run nothing
+  from a pull request on an `agent/` or `copilot/` branch, or from work built on one
+  (`.claude/rules/unattended-agent-prs.md`); report `STATUS: BLOCKED` instead.
 - When the task is to fix a Critical or Major reviewer finding, reproduce it before you change
   anything, preferably as a failing test that your fix then makes pass, and report the reproduction
   under VERIFICATION. If it does not reproduce, stop and report `STATUS: ESCALATE` with "not

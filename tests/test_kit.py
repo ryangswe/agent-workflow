@@ -532,7 +532,8 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.repo.check().returncode, 0, self.repo.check().stdout)
 
     def test_a_bad_rule_header_fails(self) -> None:
-        (self.p / ".claude/rules").mkdir()
+        self.assertEqual(self.repo.check().returncode, 0, self.repo.check().stdout)
+        (self.p / ".claude/rules").mkdir(exist_ok=True)
         (self.p / ".claude/rules/x.md").write_text("---\npaths:\n  - src/**\n---\n")
         self.assertIn("rules: x.md", self.failures())
 
@@ -996,6 +997,15 @@ class KitConsistencyTests(unittest.TestCase):
             for ref in set(re.findall(r"`(\.claude/[\w./-]+)`", text)) & levels_of.keys():
                 missing = set(e["levels"]) - levels_of[ref]
                 self.assertFalse(missing, f"{e['source']} points to {ref}, which is not installed at {missing}")
+
+    def test_the_unattended_agent_rule_loads_in_every_session_at_both_levels(self) -> None:
+        entries = json.loads((PLUGIN / "kit/manifest.json").read_text())["files"]
+        target = ".claude/rules/unattended-agent-prs.md"
+        entry = next(e for e in entries if e["target"] == target)
+        self.assertEqual((entry["mode"], set(entry["levels"])), ("managed", {"light", "full"}))
+        # A `paths:` header would load it only beside matching files, so it must have none.
+        text = (PLUGIN / "kit/files" / entry["source"]).read_text()
+        self.assertFalse(text.startswith("---"), f"{target} must not have a header")
 
     def test_every_skill_installed_at_a_level_is_named_by_its_skeleton(self) -> None:
         entries = json.loads((PLUGIN / "kit/manifest.json").read_text())["files"]
