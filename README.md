@@ -120,6 +120,7 @@ decisions, plans, handoffs), when to hand off, and how an unattended run survive
 | `reviewer` (Opus) and `Explore` (Haiku) agents | ✓ | ✓ |
 | Review checklists (`.claude/review-checklists.md`: seven checklists the reviewer picks from) | ✓ | ✓ |
 | `checkpoint` skill | ✓ | ✓ |
+| Rule for pull requests from `agent/` and `copilot/` branches (`.claude/rules/unattended-agent-prs.md`: diffs only, never run on the owner's machine) | ✓ | ✓ |
 | `handoff` skill (end a session into the repo, print a starting prompt) | ✓ | ✓ |
 | `gc` skill and `gc.py` (remove worktrees and branches already in the default branch) | ✓ | ✓ |
 | Decisions record (`docs/decisions.md` + theme files, status lines) | ✓ | ✓ |
@@ -130,13 +131,14 @@ decisions, plans, handoffs), when to hand off, and how an unattended run survive
 
 Light suits small or rarely changed projects; full suits multi-session programmes.
 
-**Managed** files (agents, skills, the hook, the check, the plan template) are the kit's: `sync`
-updates them and never overwrites a local edit. When both the repository and the kit changed a
-file, `sync` shows the diff; merge by hand and run `workflow-kit resolve <path>`. To opt out of a
-managed file, delete it and run `workflow-kit exclude <path>`; for a hook, `sync --apply` then removes
-the kit's wiring for it from `.claude/settings.json`, and reports any wiring the repository wrote itself. **Seeded** files (`CLAUDE.md`, the
-decisions docs, `docs/plans/README.md`, `.claude/workflow.json`) are written once and belong to the
-repository; `sync` never rewrites or restores them.
+**Managed** files (agents, skills, the rule, the hook, the check, the plan template) are the kit's:
+`sync` updates them and never overwrites a local edit. When both the repository and the kit changed
+a file, `sync` shows the diff; merge by hand and run `workflow-kit resolve <path>`. To opt out of a
+managed file, delete it and run `workflow-kit exclude <path>`; for a hook, `sync --apply` then
+removes the kit's wiring for it from `.claude/settings.json`, and reports any wiring the repository
+wrote itself. **Seeded** files (`CLAUDE.md`, the decisions docs, `docs/plans/README.md`,
+`.claude/workflow.json`) are written once and belong to the repository; `sync` never rewrites or
+restores them.
 
 ## Install the plugin (your machine)
 

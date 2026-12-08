@@ -8,6 +8,28 @@ description: Verify a completed step before calling it done — typecheck, tests
 Run every stage; do not skip one because the change "looks safe". Take the commands from the
 **Commands** section of `CLAUDE.md`. If a stage has no command there, say so and skip it.
 
+First, make sure the checkout holds no work from an unattended agent, which is read as a diff only
+(`.claude/rules/unattended-agent-prs.md`). Check by hand, with D the default branch's full
+remote-tracking ref, such as `refs/remotes/origin/main` (a short name could be a tag). In a
+repository with no remote, D is the local default branch by full ref (the one `CLAUDE.md` names,
+else whichever of `refs/heads/main` or `refs/heads/master` exists; if you can't tell, stop).
+
+- `git branch --show-current` must not start with `agent/` or `copilot/`.
+- With no remote, `git branch --list 'agent/*' 'copilot/*'` must print nothing: a local D
+  has no review gate, so any such branch may already be merged into it.
+- If `git rev-list --count D..HEAD` is above 0, run
+  `git branch -a --format='%(refname)' $(git rev-list D..HEAD | sed 's/^/--contains=/')`.
+  It lists, by full ref so a tag can't disguise one, every branch that holds a commit not yet in
+  D. No line may start with `refs/heads/agent/` or `refs/heads/copilot/`, and no line under
+  `refs/remotes/` may contain `/agent/` or `/copilot/` (a remote's name may hold a slash).
+
+If one does, or you cannot tell, stop without running any stage and say which branch: that work's
+builds and tests run in its CI (`gh pr checks <n>`). Stop too if you know the work came from such
+a pull request: the check only sees branches that still exist. A branch an agent started from your
+own work lists your commits too. Go on then only if you can match every commit in `D..HEAD` by its
+hash to one you or the lead you work for made (`git reflog` lists your own `commit:` entries),
+never by author name, and say so.
+
 1. **Typecheck / lint**, if the project has one.
 2. **Tests**: the full suite.
 3. **Build**, if the project has a build step.
