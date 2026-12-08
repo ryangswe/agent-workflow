@@ -53,12 +53,17 @@ stages.
 9. Do sequence numbers, versions and expiry times survive a reconnect, restart or restore the way
    their readers assume? Does restored state keep its original expiry, or restart it? Does any
    timer or ordering read the wall clock where a step backwards would break it?
+10. For a write whose reply can be lost (the server may have acted, yet the caller saw an error
+    or a timeout), what does the user or operator see, and can they still check or undo what
+    happened? A retry that fails because the first attempt already succeeded, or a message that
+    says nothing changed when something did, is a finding.
 
 ## 2. Concurrency and multiple instances
 
 Use when the diff touches anything shared between processes, replicas, tabs or workers (a bus
 or cache such as Redis, a database row, a file or index more than one writer updates, a setting
-read at startup), or async code where two tasks read and write the same state across an await.
+read at startup), async code where two tasks read and write the same state across an await, or a
+network, child-process or worker call.
 
 1. If two copies run at once (two replicas, two tabs, two runs of a script), who wins, and is
    that intended? Can another writer get between a read and the write that depends on it,
@@ -69,6 +74,9 @@ read at startup), or async code where two tasks read and write the same state ac
 3. A value loaded at startup: what if it changes before the load finishes?
 4. What does a freshly started instance do with state another instance already stored?
 5. Does the test or in-memory backend behave like the production one on these paths?
+6. Does every network, child-process and worker call have a deadline, and what does the caller do,
+   and show, when it passes? Check what holds a guard, a slot or a spinner until the call settles:
+   a call that never answers must not hold it forever.
 
 ## 3. Publish and release pipelines
 
