@@ -597,11 +597,15 @@ class GcTests(unittest.TestCase):
             "wt-dirty": "keep MERGED", "stale": "keep STALE", "active": "keep ACTIVE"})
         self.assertIn("uncommitted changes", result.stdout)
         self.assertEqual(self.branches(), before)
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         "report only: re-run with --apply to remove the safe ones.")
 
     def test_apply_removes_only_the_safe_ones(self) -> None:
         result = self.gc_run("--apply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.branches(), {"main", "wt-dirty", "stale", "active"})
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         "removed 3. STALE and ACTIVE branches are the owner's call.")
         self.assertFalse((self.p / ".claude/worktrees/clean").exists())
         self.assertTrue((self.p / ".claude/worktrees/dirty/scratch.txt").exists())
 
@@ -620,21 +624,95 @@ class GcTests(unittest.TestCase):
         self.gc_run("--apply")
         self.assertNotIn("late", self.branches())
 
-    def test_apply_refuses_when_no_worktree_folder_is_visible(self) -> None:
+    def test_prune_missing_refuses_when_no_worktree_folder_is_visible(self) -> None:
         shutil.rmtree(self.p / ".claude/worktrees")
         before = self.branches()
-        result = self.gc_run("--apply")
+        result = self.gc_run("--apply", "--prune-missing")
         self.assertEqual(result.returncode, 1)
         self.assertIn("can't see the paths", result.stderr)
         self.assertEqual(self.branches(), before)
         self.assertIn("worktrees/clean", run("git", "worktree", "list", cwd=self.p).stdout)
 
-    def test_a_worktree_whose_folder_is_gone_is_pruned(self) -> None:
+    def test_apply_keeps_worktrees_whose_folders_it_cant_see(self) -> None:
+        # An unplugged drive looks the same as a deleted folder, and may hold uncommitted work.
+        shutil.rmtree(self.p / ".claude/worktrees")
+        result = self.gc_run("--apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue({"wt-clean", "wt-dirty"} <= self.branches())
+        self.assertNotIn("merged", self.branches())
+        listed = run("git", "worktree", "list", cwd=self.p).stdout
+        self.assertIn("worktrees/clean", listed)
+        self.assertIn("worktrees/dirty", listed)
+
+    def test_report_keeps_a_worktree_whose_folder_is_gone(self) -> None:
+        shutil.rmtree(self.p / ".claude/worktrees/clean")
+        result = self.gc_run()
+        self.assertEqual(self.lines(result.stdout)["wt-clean"], "keep MERGED")
+        self.assertIn("worktree folder can't be seen", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-2:], [
+            "report only: re-run with --apply to remove the safe ones.",
+            "1 kept because their worktree folder can't be seen. If the owner confirms those folders "
+            "are gone or hold nothing to keep, run again with --apply --prune-missing."])
+
+    def test_a_worktree_git_cannot_use_counts_as_unseen(self) -> None:
+        # The folder is there but empty, like a mount point whose drive is unplugged.
+        shutil.rmtree(self.p / ".claude/worktrees/clean")
+        (self.p / ".claude/worktrees/clean").mkdir()
+        result = self.gc_run("--apply")
+        self.assertIn("worktree folder can't be seen", result.stdout)
+        self.assertIn("wt-clean", self.branches())
+
+    def test_a_worktree_whose_folder_is_gone_is_pruned_only_when_asked(self) -> None:
         shutil.rmtree(self.p / ".claude/worktrees/clean")
         self.gc_run("--apply")
-        listed = run("git", "worktree", "list", cwd=self.p).stdout
-        self.assertNotIn("worktrees/clean", listed)
+        self.assertIn("worktrees/clean", run("git", "worktree", "list", cwd=self.p).stdout)
+        self.assertIn("wt-clean", self.branches())
+        self.gc_run("--apply", "--prune-missing")
+        self.assertNotIn("worktrees/clean", run("git", "worktree", "list", cwd=self.p).stdout)
         self.assertNotIn("wt-clean", self.branches())
+        self.assertIn("wt-dirty", self.branches())
+
+    def test_a_worktree_moved_away_and_back_reports_its_changes(self) -> None:
+        moved = self.repo.path.parent / "unplugged"
+        shutil.move(str(self.p / ".claude/worktrees/dirty"), str(moved))
+        self.gc_run("--apply")
+        self.assertIn("wt-dirty", self.branches())
+        shutil.move(str(moved), str(self.p / ".claude/worktrees/dirty"))
+        result = self.gc_run()
+        self.assertIn("uncommitted changes", result.stdout)
+        self.assertTrue((self.p / ".claude/worktrees/dirty/scratch.txt").exists())
+
+    def test_a_worktree_without_its_git_file_is_kept(self) -> None:
+        (self.p / ".claude/worktrees/clean/.git").unlink()
+        result = self.gc_run("--apply")
+        self.assertIn("worktree folder can't be seen", result.stdout)
+        self.assertIn("wt-clean", self.branches())
+
+    def test_a_locked_worktree_whose_folder_is_gone_is_kept_even_when_pruning(self) -> None:
+        g = lambda *a: run("git", *a, cwd=self.p)  # noqa: E731
+        g("worktree", "lock", ".claude/worktrees/clean")
+        g("worktree", "lock", ".claude/worktrees/dirty")
+        shutil.rmtree(self.p / ".claude/worktrees")
+        result = self.gc_run("--apply", "--prune-missing")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue({"wt-clean", "wt-dirty"} <= self.branches())
+        listed = run("git", "worktree", "list", cwd=self.p).stdout
+        self.assertIn("worktrees/clean", listed)
+        self.assertIn("worktrees/dirty", listed)
+
+    def test_a_worktree_git_status_fails_in_is_kept(self) -> None:
+        index = self.p / ".git/worktrees/clean/index"
+        index.write_bytes(b"not an index")
+        result = self.gc_run("--apply")
+        self.assertIn("git status failed", result.stdout)
+        self.assertIn("wt-clean", self.branches())
+
+    def test_prune_missing_needs_apply(self) -> None:
+        shutil.rmtree(self.p / ".claude/worktrees/clean")
+        result = self.gc_run("--prune-missing")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("only works with --apply", result.stderr)
+        self.assertIn("worktrees/clean", run("git", "worktree", "list", cwd=self.p).stdout)
 
 
 class KitConsistencyTests(unittest.TestCase):
