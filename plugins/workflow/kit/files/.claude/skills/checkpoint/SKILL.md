@@ -10,13 +10,15 @@ Run every stage; do not skip one because the change "looks safe". Take the comma
 
 First, make sure the checkout holds no work from an unattended agent, which is read as a diff only
 (`.claude/rules/unattended-agent-prs.md`). Check by hand, with D the default branch's full
-remote-tracking ref, such as `refs/remotes/origin/main` (a short name could be a tag):
+remote-tracking ref, such as `refs/remotes/origin/main` (a short name could be a tag), or its local
+ref, such as `refs/heads/main`, in a repository with no remote:
 
 - The current branch must not start with `agent/` or `copilot/`.
 - If `git rev-list --count D..HEAD` is above 0, run
-  `git branch -a --format='%(refname:short)' $(git rev-list D..HEAD | sed 's/^/--contains=/')`.
-  It lists every branch that holds a commit not yet in D. None may start with `agent/` or
-  `copilot/`, or with them after a remote's name (`origin/agent/...`).
+  `git branch -a --format='%(refname)' $(git rev-list D..HEAD | sed 's/^/--contains=/')`.
+  It lists, by full ref so a tag can't disguise one, every branch that holds a commit not yet in
+  D. No line may start with `refs/heads/agent/` or `refs/heads/copilot/`, or be
+  `refs/remotes/<remote>/agent/...` or `refs/remotes/<remote>/copilot/...`.
 
 If one does, or you cannot tell, stop without running any stage and say which branch: that work's
 builds and tests run in its CI (`gh pr checks <n>`). Stop too if you know the work came from such

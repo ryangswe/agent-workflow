@@ -87,17 +87,19 @@ relevant checks and tests; if a command would have side effects, describe it ins
 Pull requests from unattended agents are read as diffs only
 (`.claude/rules/unattended-agent-prs.md`). Before you run any check, test or build in a checkout
 C, find out by hand whether the work is one, using only these read-only commands. D is the default
-branch's full remote-tracking ref, such as `refs/remotes/origin/main`; a short name such as
-`origin/main` could be a tag.
+branch's full remote-tracking ref, such as `refs/remotes/origin/main` (a short name such as
+`origin/main` could be a tag), or its local ref, such as `refs/heads/main`, in a repository with no
+remote.
 
 - For a pull request the brief names, `gh pr view <n> --json headRefName` must not give a branch
   that starts with `agent/` or `copilot/`, and neither may C's current branch.
 - If `git -C C rev-list --count D..HEAD` is above 0, list every branch that holds one of those
-  commits, as below. No branch there may start with `agent/` or `copilot/`, or with them after a
-  remote's name (`origin/agent/...`).
+  commits, as below, by full ref so a tag can't disguise one. No line may start with
+  `refs/heads/agent/` or `refs/heads/copilot/`, or be `refs/remotes/<remote>/agent/...` or
+  `refs/remotes/<remote>/copilot/...`.
 
   ```sh
-  git -C C branch -a --format='%(refname:short)' $(git -C C rev-list D..HEAD | sed 's/^/--contains=/')
+  git -C C branch -a --format='%(refname)' $(git -C C rev-list D..HEAD | sed 's/^/--contains=/')
   ```
 
   A branch an agent started from the lead's own work lists the lead's commits too. It passes only
