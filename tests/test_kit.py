@@ -97,9 +97,10 @@ class InitTests(unittest.TestCase):
         settings = json.loads((p / ".claude/settings.json").read_text())
         self.assertEqual(settings["permissions"]["allow"], ["Bash(ls)"])
         self.assertIn("guard-default-branch.py", json.dumps(settings["hooks"]))
-        self.repo.kit("init", "--level", "light", "--force")  # wiring the hook twice adds nothing
+        self.repo.kit("init", "--level", "light", "--force")  # wiring the hooks twice adds nothing
         settings = json.loads((p / ".claude/settings.json").read_text())
-        self.assertEqual(len(settings["hooks"]["PreToolUse"]), 1)
+        self.assertEqual(len(settings["hooks"]["PreToolUse"]), 2)  # the guard and the Stop baseline
+        self.assertEqual(len(settings["hooks"]["Stop"]), 1)
 
     def test_an_existing_different_managed_file_is_a_conflict(self) -> None:
         p = self.repo.path
@@ -254,7 +255,8 @@ class SyncTests(unittest.TestCase):
         path.write_text(json.dumps(settings))
         self.repo.kit("sync", "--apply")
         pre = json.loads(path.read_text())["hooks"]["PreToolUse"]
-        by_matcher = {g["matcher"]: [h["command"] for h in g["hooks"]] for g in pre}
+        by_matcher = {g["matcher"]: [h["command"] for h in g["hooks"]] for g in pre
+                      if "stop-checks.py" not in json.dumps(g)}
         self.assertEqual(by_matcher["Edit|Write|NotebookEdit"], [own["command"]])
         self.assertEqual(len(by_matcher["Edit|Write|NotebookEdit|Bash"]), 1)
         self.assertIn("guard-default-branch.py", by_matcher["Edit|Write|NotebookEdit|Bash"][0])
@@ -269,6 +271,82 @@ class SyncTests(unittest.TestCase):
         self.assertIn("REVIEW    .claude/settings.json", self.repo.kit("sync", "--apply").stdout)
         self.assertEqual(json.loads(path.read_text())["hooks"]["PreToolUse"][0]["matcher"],
                          "Edit|MultiEdit")
+
+    def hooks(self) -> dict:
+        return json.loads((self.repo.path / ".claude/settings.json").read_text())["hooks"]
+
+    def commands(self, event: str) -> list:
+        return [h["command"] for g in self.hooks().get(event, []) for h in g.get("hooks", [])]
+
+    def test_init_wires_the_stop_checks_and_sync_keeps_them_once(self) -> None:
+        self.assertEqual(sum("stop-checks.py" in c and c.endswith(" baseline")
+                             for c in self.commands("PreToolUse")), 1)
+        self.assertEqual(sum(c.endswith(" stop") for c in self.commands("Stop")), 1)
+        before = self.hooks()
+        self.repo.kit("sync", "--apply")
+        self.assertEqual(self.hooks(), before)
+
+    def test_the_repos_own_stop_hook_survives(self) -> None:
+        path = self.repo.path / ".claude/settings.json"
+        settings = json.loads(path.read_text())
+        settings["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "echo mine"}]})
+        path.write_text(json.dumps(settings))
+        self.repo.kit("sync", "--apply")
+        self.assertIn("echo mine", self.commands("Stop"))
+        self.assertEqual(len(self.commands("Stop")), 2)
+
+    def test_a_hand_changed_stop_hook_is_reported_not_rewritten(self) -> None:
+        path = self.repo.path / ".claude/settings.json"
+        settings = json.loads(path.read_text())
+        settings["hooks"]["Stop"][0]["hooks"][0]["command"] = "python3 .claude/hooks/stop-checks.py stop"
+        path.write_text(json.dumps(settings))
+        out = self.repo.kit("sync", "--apply").stdout
+        self.assertIn("REVIEW    .claude/settings.json: the Stop checks' Stop hook", out)
+        self.assertEqual(self.commands("Stop"), ["python3 .claude/hooks/stop-checks.py stop"])
+
+    def test_an_old_guard_command_moves_to_the_form_that_survives_a_missing_script(self) -> None:
+        path = self.repo.path / ".claude/settings.json"
+        settings = json.loads(path.read_text())
+        old = 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-default-branch.py"'
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = old
+        path.write_text(json.dumps(settings))
+        self.assertIn("branch guard now exits 0", self.repo.kit("sync", "--apply").stdout)
+        guard = [c for c in self.commands("PreToolUse") if "guard-default-branch.py" in c]
+        self.assertEqual(len(guard), 1)
+        self.assertIn('[ -f "$f" ] || exit 0', guard[0])
+
+    def test_wired_commands_exit_0_when_their_script_is_missing(self) -> None:
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.repo.path)}
+        for f in (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py"):
+            (self.repo.path / f).unlink()
+        for command in self.commands("PreToolUse") + self.commands("Stop"):
+            result = subprocess.run(["sh", "-c", command], input="{}", capture_output=True,
+                                    text=True, env=env)
+            self.assertEqual(result.returncode, 0, command)
+
+    def test_an_excluded_hook_is_unwired_and_stays_unwired(self) -> None:
+        for f in (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py"):
+            (self.repo.path / f).unlink()
+            self.assertIn("sync --apply", self.repo.kit("exclude", f).stdout)
+        out = self.repo.kit("sync", "--apply").stdout
+        self.assertIn("branch guard unwired", out)
+        self.assertIn("Stop checks unwired", out)
+        hooks = self.hooks()
+        self.assertNotIn("guard-default-branch.py", json.dumps(hooks))
+        self.assertNotIn("stop-checks.py", json.dumps(hooks))
+        self.assertNotIn("Stop", hooks)
+        self.repo.kit("sync", "--apply")  # and a later sync does not wire them back
+        self.assertEqual(self.hooks(), hooks)
+
+    def test_a_hand_changed_entry_for_an_excluded_guard_is_reported(self) -> None:
+        path = self.repo.path / ".claude/settings.json"
+        settings = json.loads(path.read_text())
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "python3 .claude/hooks/guard-default-branch.py"
+        path.write_text(json.dumps(settings))
+        (self.repo.path / ".claude/hooks/guard-default-branch.py").unlink()
+        self.repo.kit("exclude", ".claude/hooks/guard-default-branch.py")
+        out = self.repo.kit("sync", "--apply").stdout
+        self.assertIn("REVIEW    .claude/settings.json: the branch guard is excluded", out)
 
     def deny(self) -> list:
         settings = json.loads((self.repo.path / ".claude/settings.json").read_text())
@@ -355,6 +433,27 @@ class CheckTests(unittest.TestCase):
         out = self.repo.check()
         self.assertEqual(out.returncode, 1, "expected the check to fail")
         return out.stdout
+
+    def set_stop_checks(self, value) -> None:
+        f = self.p / ".claude/workflow.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "stop_checks": value}))
+
+    def test_good_stop_checks_pass(self) -> None:
+        self.set_stop_checks([{"name": "tests", "command": "python3 -m unittest", "timeout_seconds": 60},
+                              {"name": "lint", "command": "ruff check .", "timeout_seconds": 60}])
+        out = self.repo.check()
+        self.assertEqual(out.returncode, 0, out.stdout)
+
+    def test_bad_stop_checks_fail(self) -> None:
+        for value, message in (([], "non-empty list"),
+                               ([{"name": "t"}], "non-empty 'command'"),
+                               ([{"name": "t", "command": "x", "timeout_seconds": 0}], "positive"),
+                               ([{"name": "t", "command": "x", "timeout_seconds": 61}], "over 60s"),
+                               ([{"name": "a", "command": "x", "timeout_seconds": 60},
+                                 {"name": "b", "command": "y", "timeout_seconds": 60},
+                                 {"name": "c", "command": "z", "timeout_seconds": 1}], "over the 120s cap")):
+            self.set_stop_checks(value)
+            self.assertIn(message, self.failures())
 
     def test_oversized_claude_md_fails(self) -> None:
         (self.p / "CLAUDE.md").write_text("x" * 15000)
@@ -515,6 +614,154 @@ class GuardTests(unittest.TestCase):
     def test_unparseable_commands_fail_open(self) -> None:
         run("git", "commit", "-q", "--allow-empty", "-m", "init", cwd=self.p)
         self.assertEqual(self.bash("git commit -m 'unterminated"), 0)
+
+
+class WorkspaceGuardTests(unittest.TestCase):
+    """The guard with --workspace: a session started in a folder that holds several repositories."""
+
+    def setUp(self) -> None:
+        self.ws = Path(tempfile.mkdtemp())
+        self.guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        self.app_a = self.kit_repo("app-a", "master")
+        self.app_b = self.kit_repo("app-b", "main")
+        self.notes = self.ws / "notes-repo"  # a repository without the kit, used on main by design
+        self.notes.mkdir()
+        run("git", "init", "-q", "-b", "main", cwd=self.notes)
+        run("git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q",
+            "--allow-empty", "-m", "init", cwd=self.notes)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.ws)
+
+    def kit_repo(self, name: str, branch: str) -> Path:
+        p = self.ws / name
+        p.mkdir()
+        run("git", "init", "-q", "-b", branch, cwd=p)
+        run("git", "config", "user.email", "t@example.com", cwd=p)
+        run("git", "config", "user.name", "t", cwd=p)
+        run(sys.executable, str(PLUGIN / "bin/workflow-kit"), "init", "--level", "light", "--target", str(p))
+        run("git", "add", "-A", cwd=p)
+        run("git", "commit", "-qm", "init", cwd=p)
+        return p
+
+    def call(self, payload: dict, workspace: bool = True) -> int:
+        args = [sys.executable, str(self.guard)] + (["--workspace"] if workspace else [])
+        return run(*args, stdin=json.dumps({"cwd": str(self.ws), **payload})).returncode
+
+    def edit(self, path: Path) -> int:
+        return self.call({"tool_name": "Edit", "tool_input": {"file_path": str(path)}})
+
+    def bash(self, command: str) -> int:
+        return self.call({"tool_name": "Bash", "tool_input": {"command": command}})
+
+    def test_the_table_in_the_plan(self) -> None:
+        self.assertEqual(self.edit(self.ws / "CLAUDE.md"), 0)
+        self.assertEqual(self.edit(self.app_a / "src/x.ts"), 2)
+        wt = self.app_a / ".claude/worktrees/fix-y"
+        run("git", "worktree", "add", "-q", "-b", "fix-y", str(wt), cwd=self.app_a)
+        self.assertEqual(self.edit(wt / "src/x.ts"), 0)
+        self.assertEqual(self.bash("git -C app-a commit -m x"), 2)
+        self.assertEqual(self.bash("cd app-b && git commit -m x"), 2)
+        self.assertEqual(self.bash("git -C app-b push origin main"), 2)
+        self.assertEqual(self.edit(self.notes / "a.md"), 0)
+        self.assertEqual(self.bash("git -C notes-repo commit -m x"), 0)
+        cfg = self.app_a / ".claude/workflow.json"
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "branch_guard_exempt": ["scratch"]}))
+        self.assertEqual(self.edit(self.app_a / "scratch/n.md"), 0)
+
+    def test_a_repo_that_excluded_the_guard_stays_opted_out(self) -> None:
+        run(sys.executable, str(PLUGIN / "bin/workflow-kit"), "exclude",
+            ".claude/hooks/guard-default-branch.py", "--target", str(self.app_b))
+        self.assertEqual(self.edit(self.app_b / "a.py"), 0)
+
+    def test_a_kit_repo_that_does_not_wire_the_guard_passes(self) -> None:
+        (self.app_b / ".claude/settings.json").write_text("{}")
+        self.assertEqual(self.edit(self.app_b / "a.py"), 0)
+
+    def test_a_command_from_a_subfolder_of_the_main_checkout(self) -> None:
+        (self.app_a / "src").mkdir()
+        self.assertEqual(self.call({"tool_name": "Bash", "cwd": str(self.app_a / "src"),
+                                    "tool_input": {"command": "git commit -m x"}}), 2)
+
+    def test_folders_outside_any_repository_and_bad_input_pass(self) -> None:
+        self.assertEqual(self.edit(self.ws / "loose/new/file.txt"), 0)
+        self.assertEqual(self.bash("ls && git status"), 0)
+        self.assertEqual(run(sys.executable, str(self.guard), "--workspace", stdin="nope").returncode, 0)
+
+    def test_without_the_flag_it_guards_only_its_own_repo(self) -> None:
+        # The kit's copy lives in no repository here, so repository mode protects nothing.
+        self.assertEqual(self.call({"tool_name": "Edit",
+                                    "tool_input": {"file_path": str(self.app_a / "x")}}, workspace=False), 0)
+
+    # --- install-workspace-guard and check-workspace-guard ---
+
+    def kit(self, *args: str) -> subprocess.CompletedProcess:
+        return run(sys.executable, str(PLUGIN / "bin/workflow-kit"), *args,
+                   "--settings", str(self.ws / "user/settings.json"), "--hooks-dir", str(self.ws / "user/hooks"))
+
+    def test_install_adds_one_entry_keeps_the_rest_and_backs_up(self) -> None:
+        settings = self.ws / "user/settings.json"
+        settings.parent.mkdir()
+        original = {"env": {"TOKEN": "secret-value"}, "hooks": {"Stop": [{"hooks": [{"type": "command",
+                    "command": "SECRET=abc mine"}]}]}, "permissions": {"deny": ["Bash(sudo *)"]}}
+        settings.write_text(json.dumps(original))
+        self.assertEqual(self.kit("check-workspace-guard").returncode, 1)
+        out = self.kit("install-workspace-guard")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("secret-value", out.stdout)
+        self.assertNotIn("SECRET=abc", out.stdout)
+        self.assertIn("--workspace", out.stdout)
+        after = json.loads(settings.read_text())
+        self.assertEqual(after["env"], original["env"])
+        self.assertEqual(after["hooks"]["Stop"], original["hooks"]["Stop"])
+        self.assertEqual(after["permissions"], original["permissions"])
+        self.assertEqual(len(after["hooks"]["PreToolUse"]), 1)
+        backups = list(settings.parent.glob("settings.json.bak-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(json.loads(backups[0].read_text()), original)
+        self.assertEqual(list(settings.parent.glob(".settings-*")), [])  # no temporary file left
+        self.assertEqual(self.kit("check-workspace-guard").returncode, 0)
+        self.kit("install-workspace-guard")  # idempotent
+        self.assertEqual(len(json.loads(settings.read_text())["hooks"]["PreToolUse"]), 1)
+
+    def test_the_installed_guard_blocks_and_a_missing_copy_does_not(self) -> None:
+        self.kit("install-workspace-guard")
+        command = json.loads((self.ws / "user/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        payload = json.dumps({"cwd": str(self.ws), "tool_name": "Edit",
+                              "tool_input": {"file_path": str(self.app_a / "x.py")}})
+        self.assertEqual(run("sh", "-c", command, stdin=payload).returncode, 2)
+        (self.ws / "user/hooks" / "guard-kit-repos.py").unlink()
+        self.assertEqual(run("sh", "-c", command, stdin=payload).returncode, 0)
+        out = self.kit("check-workspace-guard")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("is missing", out.stdout)
+
+    def test_a_linked_settings_file_stays_a_link(self) -> None:
+        real = self.ws / "dotfiles/settings.json"
+        real.parent.mkdir()
+        real.write_text(json.dumps({"model": "x"}))
+        (self.ws / "user").mkdir()
+        (self.ws / "user/settings.json").symlink_to(real)
+        self.assertEqual(self.kit("install-workspace-guard").returncode, 0)
+        self.assertTrue((self.ws / "user/settings.json").is_symlink())
+        self.assertIn("PreToolUse", json.loads(real.read_text())["hooks"])
+
+    def test_malformed_hooks_are_refused_without_a_traceback(self) -> None:
+        settings = self.ws / "user/settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"hooks": []}))
+        out = self.kit("install-workspace-guard")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(json.loads(settings.read_text()), {"hooks": []})
+
+    def test_invalid_user_settings_change_nothing(self) -> None:
+        settings = self.ws / "user/settings.json"
+        settings.parent.mkdir()
+        settings.write_text("{not json")
+        self.assertNotEqual(self.kit("install-workspace-guard").returncode, 0)
+        self.assertEqual(settings.read_text(), "{not json")
+        self.assertFalse((self.ws / "user/hooks").exists())
 
 
 class GcTests(unittest.TestCase):

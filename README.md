@@ -115,6 +115,7 @@ decisions, plans, handoffs), when to hand off, and how an unattended run survive
 |---|---|---|
 | `CLAUDE.md` skeleton (seeded) | short | adds orchestration, the lead's model, closeout |
 | Branch guard hook (no edits, commits or pushes on `main`/`master`) | ✓ | ✓ |
+| Stop checks hook (holds a session that broke a check which passed earlier; off until configured) | ✓ | ✓ |
 | Deny baseline in `.claude/settings.json` (force-push, `sudo`, reading local and production `.env` files) | ✓ | ✓ |
 | `reviewer` (Opus) and `Explore` (Haiku) agents | ✓ | ✓ |
 | Review checklists (`.claude/review-checklists.md`: seven checklists the reviewer picks from) | ✓ | ✓ |
@@ -132,7 +133,8 @@ Light suits small or rarely changed projects; full suits multi-session programme
 **Managed** files (agents, skills, the hook, the check, the plan template) are the kit's: `sync`
 updates them and never overwrites a local edit. When both the repository and the kit changed a
 file, `sync` shows the diff; merge by hand and run `workflow-kit resolve <path>`. To opt out of a
-managed file, delete it and run `workflow-kit exclude <path>`. **Seeded** files (`CLAUDE.md`, the
+managed file, delete it and run `workflow-kit exclude <path>`; for a hook, `sync --apply` then removes
+the kit's wiring for it from `.claude/settings.json`, and reports any wiring the repository wrote itself. **Seeded** files (`CLAUDE.md`, the
 decisions docs, `docs/plans/README.md`, `.claude/workflow.json`) are written once and belong to the
 repository; `sync` never rewrites or restores them.
 
@@ -181,12 +183,43 @@ check, commit). `status`, `sync [--apply] [--level full]`, `resolve` and `exclud
   off unless set). Entries that no longer apply move to `docs/decisions/archive/`, which is not
   loaded or checked.
 - The plans' active list agrees with each plan's `Status:` line.
+- `stop_checks`, if set, is a list of checks with a name, a command and a timeout, adding up to no
+  more than 60 seconds each and 120 in all.
 
-Budgets and the branch guard's exempt folders live in `.claude/workflow.json`.
+Budgets, the branch guard's exempt folders and the Stop checks live in `.claude/workflow.json`.
+
+## Stop checks
+
+When a session stops after changing the repository, `.claude/hooks/stop-checks.py` runs a few quick
+checks. It holds the session only when a check that passed earlier in the same session now fails,
+and then only once for each break. A check that was already failing when the session began to edit
+produces a notice and never holds anyone. The hook does nothing until `.claude/workflow.json` lists
+the checks:
+
+```json
+"stop_checks": [
+  {"name": "tests", "command": "python3 -m unittest", "timeout_seconds": 60}
+]
+```
+
+The checks first run at the session's first edit, before it lands, and the result is the session's
+baseline. They must be a fixed set (not "the tests for the changed files"), write no file git can
+see, and be safe to run while another copy of them runs in the same checkout. Each gets at most 60
+seconds, and all of them together at most 120. The hook needs a POSIX system and does nothing elsewhere.
 
 The branch guard is a backstop for an agent that means to follow `CLAUDE.md`, not a security
 boundary: it parses simple shell commands and fails open. Protect the default branch on the
 remote too (GitHub branch protection or a ruleset: no direct pushes, required checks).
+
+The guard runs only in sessions that load the repository's own settings, which are sessions
+started in the repository. A session started in a parent folder, or in another repository, isn't
+guarded there. `workflow-kit install-workspace-guard` closes that gap on one machine. It copies the
+guard to `~/.claude/hooks/guard-kit-repos.py` and wires it in `~/.claude/settings.json` with
+`--workspace`, which makes it find each call's repository from the call itself. It then guards
+every repository that carries the kit and wires the guard, and passes everything else. The command
+backs up the settings file and prints only the entry it adds. `check-workspace-guard` reports
+whether the guard is wired, present and current. Run `install-workspace-guard` again after a kit
+update to refresh the copy.
 
 `init` and `sync --apply` also add a small deny list to `.claude/settings.json`: `git push --force`
 / `-f`, `sudo`, and reading `.env`, `.env.local`, `.env.*.local` and `.env.production`. Use
