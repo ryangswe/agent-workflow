@@ -19,3 +19,7 @@ output from real repositories, and the owner's pre-run report stay in the owner'
     after pull request 1 merges:
     - adding the marketplace and installing `workflow`;
     - running `sync` from the renamed checkout in one kit repository.
+- **T3 and T4, pull request 2.** The managed text now names the instructions file, and every
+  script reads the new layout first and the old one second. Seven new tests in `BothLayoutsTests`
+  cover the guard, the workspace guard, `check.py`, `workflow-kit` and the Stop checks in either
+  layout. `python3 -m unittest discover -s tests` ran 153 tests: OK.
