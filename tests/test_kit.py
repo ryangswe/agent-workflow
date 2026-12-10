@@ -1314,6 +1314,8 @@ class MoveTests(unittest.TestCase):
         (p / ".claude/workflow.json").write_text(json.dumps({**cfg, "permissions_deny_opt_out": ["Bash(sudo *)"]}))
         (p / ".github/workflows").mkdir(parents=True)
         (p / ".github/workflows/ci.yml").write_text("steps:\n  - run: python3 .claude/workflow/check.py\n")
+        (p / "docs/plans").mkdir(parents=True, exist_ok=True)
+        (p / "docs/plans/2026-01-01-history.md").write_text("Ran `.claude/workflow/check.py`.\n")
         with open(p / "CLAUDE.md", "a") as f:
             f.write("\nThe guard lives in `.claude/hooks/guard-default-branch.py`.\n")
         self.commit("the repository's own changes")
@@ -1337,6 +1339,7 @@ class MoveTests(unittest.TestCase):
         self.assertIn("OLD PATH  .github/workflows/ci.yml:2:", out.stdout)
         self.assertIn("OLD PATH  CLAUDE.md:", out.stdout)
         self.assertNotIn("OLD PATH  .claude/hooks/guard-default-branch.py", out.stdout)
+        self.assertNotIn("OLD PATH  docs/plans/2026-01-01-history.md", out.stdout)  # a record
 
         # The owner merges the edit into the new copy and deletes the old one.
         (p / ".agent-workflow/hooks/guard-default-branch.py").write_text(guard.read_text())
@@ -1382,7 +1385,8 @@ class MoveTests(unittest.TestCase):
         self.assertNotEqual(run(*stub_check).returncode, 0)  # a missing checker never passes
 
     def test_an_edited_script_that_cannot_read_the_new_config_blocks_the_move(self) -> None:
-        for script in (".claude/workflow/check.py", ".claude/hooks/stop-checks.py"):
+        for script in (".claude/workflow/check.py", ".claude/hooks/stop-checks.py",
+                       ".claude/hooks/guard-default-branch.py"):
             with self.subTest(script=script):
                 original = (self.p / script).read_bytes()
                 (self.p / script).write_text("import json\njson.load(open('.claude/workflow.json'))\n")
@@ -1460,6 +1464,58 @@ class MoveTests(unittest.TestCase):
         out = self.repo.check()
         self.assertEqual(out.returncode, 1)
         self.assertIn("old paths: CLAUDE.md:", out.stdout)
+
+    def test_drop_stubs_works_with_the_lock_committed(self) -> None:
+        self.repo.kit("sync", "--apply")
+        text = (self.p / "CLAUDE.md").read_text()
+        for old, new in OLD_TO_NEW.items():
+            text = text.replace(old, new)
+        (self.p / "CLAUDE.md").write_text(text)
+        self.commit("moved, with the lock committed")
+        again = self.repo.kit("sync", "--apply")
+        self.assertNotIn("OLD PATH  .agent-workflow/lock.json", again.stdout)
+        out = self.repo.kit("drop-stubs")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertFalse(any((self.p / stub).exists() for stub in self.STUBS))
+
+    def test_a_move_cut_short_finishes_on_the_next_sync(self) -> None:
+        # Simulate a sync that wrote the new files and the stubs, then stopped before the lock.
+        for old, new in OLD_TO_NEW.items():
+            (self.p / new).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(PLUGIN / "kit/files" / new, self.p / new)
+        for stub in self.STUBS:
+            name = Path(stub).name
+            shutil.copy(PLUGIN / "kit/files/legacy" / name, self.p / stub)
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertNotIn("edited here", out.stdout)
+        self.assertNotIn("moved", self.lock())
+        self.assertTrue(all(stub in self.lock()["files"] for stub in self.STUBS))
+
+    def test_a_dry_run_moving_up_a_level_does_not_seed_the_config_it_moves(self) -> None:
+        out = self.repo.kit("sync", "--level", "full")
+        self.assertIn("would move .claude/workflow.json -> .agent-workflow/config.json", out.stdout)
+        self.assertNotIn("would seed .agent-workflow/config.json", out.stdout)
+        self.assertNotIn("OLD PATH  .claude/settings.json", out.stdout)
+        applied = self.repo.kit("sync", "--apply", "--level", "full")
+        self.assertNotIn("seeded    .agent-workflow/config.json", applied.stdout)
+
+    def test_drop_stubs_refuses_when_git_cannot_list_the_lines(self) -> None:
+        self.repo.kit("sync", "--apply")
+        shutil.move(str(self.p / ".git"), str(self.p / ".git-away"))
+        try:
+            out = self.repo.kit("drop-stubs")
+            self.assertEqual(out.returncode, 1)
+            self.assertTrue(all((self.p / stub).exists() for stub in self.STUBS))
+        finally:
+            shutil.move(str(self.p / ".git-away"), str(self.p / ".git"))
+
+    def test_an_edit_with_bytes_that_are_not_utf8_is_reported_not_a_crash(self) -> None:
+        checklists = self.p / ".claude/review-checklists.md"
+        checklists.write_bytes(checklists.read_bytes() + b"\xff\n")
+        out = self.repo.kit("sync", "--apply")
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertIn("REVIEW    .claude/review-checklists.md (changed in both)", out.stdout)
 
 
 class ToolsTests(unittest.TestCase):

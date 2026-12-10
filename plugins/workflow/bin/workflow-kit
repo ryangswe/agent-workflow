@@ -255,14 +255,17 @@ def write_lock(target: Path, lock: dict, new_layout: bool = False) -> None:
 
 
 def move_layout(target: Path, lock: dict, apply: bool) -> tuple[list[str], list[str], set[str]]:
-    """Move a repository from the old layout (.claude/) to .agent-workflow/, changing `lock` in
-    place. Returns (notes, refusals, removed paths); with refusals nothing is moved or changed.
+    """Plan the move of a repository from the old layout (.claude/) to .agent-workflow/, changing
+    `lock` in place but no file. Returns (notes, refusals, the old paths to remove); with refusals
+    nothing is planned. `cmd_sync` removes the old paths after writing the new files and before
+    writing the lock, so a run cut short at any point is finished by the next one.
 
     - An edited copy of a script that reads the config must already read the new config path, or
       nothing moves: the edited copy stays at its old path, and switching it to default settings
       without a word is worse than not moving.
     - An unedited managed file is removed from its old path; its lock entry moves to the new path,
-      where the sync that follows writes the kit's current copy.
+      where the sync that follows writes the kit's current copy. A stub already at an old path, left
+      by a run that stopped before writing the lock, counts as unedited.
     - An edited one stays where it is, recorded under "moved" so each sync reports it until the
       repository merges it into the new file and deletes it.
     - A file excluded at its old path stays excluded at both paths, so no stub is written for it.
@@ -283,6 +286,7 @@ def move_layout(target: Path, lock: dict, apply: bool) -> tuple[list[str], list[
     verb = "moved    " if apply else "would move"
     notes, removed = [], set()
     moved = lock.setdefault("moved", {})
+    stubs = {e["target"]: sha(source(e).read_bytes()) for e in manifest() if e.get("legacy")}
     for old, new in MOVED.items():
         if old in excluded:
             lock["excluded"].append(new)
@@ -292,11 +296,10 @@ def move_layout(target: Path, lock: dict, apply: bool) -> tuple[list[str], list[
         if not path.is_file():
             if recorded is not None:
                 files[new] = recorded
-        elif recorded is not None and sha(path.read_bytes()) == recorded:
-            if apply:
-                path.unlink()
+        elif sha(path.read_bytes()) in (recorded, stubs.get(old)):
             removed.add(old)
-            files[new] = recorded
+            if recorded is not None:
+                files[new] = recorded
             notes.append(f"{verb} {old} -> {new}")
         else:
             moved[old] = new
@@ -306,9 +309,6 @@ def move_layout(target: Path, lock: dict, apply: bool) -> tuple[list[str], list[
         notes.append(f"NOTE      {OLD_CONFIG} and {CONFIG} both exist, and the kit reads {CONFIG}: "
                      f"move anything you still need into it, then delete {OLD_CONFIG}")
     elif old_cfg.is_file():
-        if apply:
-            new_cfg.parent.mkdir(parents=True, exist_ok=True)
-            old_cfg.rename(new_cfg)
         removed.add(OLD_CONFIG)
         notes.append(f"{verb} {OLD_CONFIG} -> {CONFIG} (seeded, moved as it is)")
     lock["legacy"] = True
@@ -321,24 +321,37 @@ def refuse_move(target: Path, refusals: list[str]) -> int:
         print(f"REVIEW    {old} is edited here and doesn't read the new config path, "
               f"{CONFIG}. Merge the kit's current copy (the diff below) into it, then run "
               "`workflow-kit sync --apply` again.")
-        local = (target / old).read_text(encoding="utf-8").splitlines(keepends=True)
-        kit = (KIT / "files" / new).read_text(encoding="utf-8").splitlines(keepends=True)
+        local = (target / old).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        kit = (KIT / "files" / new).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
         sys.stdout.writelines(difflib.unified_diff(local, kit, f"repo/{old}", f"kit/{new}"))
     print(f"Nothing was moved: {len(refusals)} edited script(s) must read {CONFIG} first.")
     return 1
 
 
-def old_path_lines(target: Path, skip: set[str]) -> list[str]:
-    """Tracked lines, outside the kit's own files, that still name a path of the old layout."""
+# Records of what was true when they were written: a dated plan, and the decisions archive. A line
+# there that names an old path is history, not a caller to fix.
+RECORDS = re.compile(r"^docs/plans/\d{4}-\d{2}-\d{2}-[^/]*\.md$|^docs/decisions/archive/")
+
+
+def old_path_lines(target: Path, skip: set[str], rewired: bool = False) -> list[str] | None:
+    """Tracked lines, outside the kit's own files, its lock and the repository's records, that
+    still name a path of the old layout; None when git can't list them. With `rewired`, the settings lines holding a hook command
+    that `merge_settings` is about to rewrite are left out (a dry run, before it has)."""
     patterns = [arg for path in OLD_PATHS for arg in ("-e", path)]
     try:
         out = subprocess.run(["git", "-C", str(target), "grep", "-n", "-I", "-F", *patterns, "--", "."],
                              capture_output=True, text=True, timeout=60)
     except Exception:
-        return []
+        return None
     if out.returncode not in (0, 1):
-        return []
-    lines = [line for line in out.stdout.splitlines() if line.split(":", 1)[0] not in skip]
+        return None
+    skip = skip | {LOCK, OLD_LOCK}
+
+    def kit_command(line: str) -> bool:
+        return rewired and line.startswith(SETTINGS + ":") and any(
+            old in line.replace('\\"', '"') for old in OLD_COMMANDS)
+    lines = [line for line in out.stdout.splitlines() if not kit_command(line)
+             and line.split(":", 1)[0] not in skip and not RECORDS.match(line.split(":", 1)[0])]
     return [line if len(line) <= 200 else line[:197] + "..." for line in lines]
 
 
@@ -682,7 +695,7 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
         split = adding and (target / "CLAUDE.md").exists()
         for entry in entries_for(lock["level"], tools=tools):
             dest = target / entry["target"]
-            if entry["mode"] != "seeded" or dest.exists():
+            if entry["mode"] != "seeded" or dest.exists() or (entry["target"] == CONFIG and OLD_CONFIG in gone):
                 continue
             if split and entry["target"] in INSTRUCTION_SEEDS:
                 continue  # `split-instructions` makes these from the repository's own CLAUDE.md
@@ -720,8 +733,8 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
             else:
                 print(f"REVIEW    {path} ({state}): the repo's copy differs from the kit's. Merge the "
                       f"kit's changes in by hand (or keep yours), then `workflow-kit resolve {path}`")
-            local = dest.read_text(encoding="utf-8").splitlines(keepends=True)
-            kit = data.decode("utf-8").splitlines(keepends=True)
+            local = dest.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            kit = data.decode("utf-8", errors="replace").splitlines(keepends=True)
             sys.stdout.writelines(difflib.unified_diff(local, kit, f"repo/{path}", f"kit/{kit_path}"))
             reviews += 1
         elif state == "edited here":
@@ -734,6 +747,14 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
     if apply:
         if not reviews:
             lock["kit"] = kit_version()
+        managed = {e["target"] for e in wanted(lock) if e["mode"] == "managed"}
+        for old in sorted(gone):  # the move's removals: after the new files, before the lock
+            if old == OLD_CONFIG:
+                if not (target / CONFIG).exists():
+                    (target / CONFIG).parent.mkdir(parents=True, exist_ok=True)
+                    (target / OLD_CONFIG).rename(target / CONFIG)
+            elif old not in managed and (target / old).exists():  # a stub path now holds the stub
+                (target / old).unlink()
         write_lock(target, lock, new_layout=True)
         notes = merge_settings(target, settings, excluded=lock["excluded"]) if "claude" in tools else []
         for note in notes:
@@ -752,9 +773,12 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
         if pending:
             print("dry run: nothing written; re-run with --apply")
     reviews += sum(note.startswith("REVIEW") for note in notes)  # a hook the kit can't rewire
-    skip = {e["target"] for e in wanted(lock) if e["mode"] == "managed"} | set(moved) | gone | {OLD_LOCK}
-    lines = old_path_lines(target, skip)
-    if lines:
+    skip = {e["target"] for e in wanted(lock) if e["mode"] == "managed"} | set(moved) | gone
+    lines = old_path_lines(target, skip, rewired=not apply)
+    if lines is None:
+        print("NOTE      git couldn't list the lines that still name an old path; `git grep -n -F "
+              "<old path>` does")
+    elif lines:
         print("NOTE      these tracked lines still name a path from the kit's old layout. Point them at "
               ".agent-workflow/, then `workflow-kit drop-stubs`; until then the stubs keep the three "
               "old script paths working:")
@@ -814,6 +838,9 @@ def cmd_drop_stubs(target: Path) -> int:
         return 0
     managed = {e["target"] for e in wanted(lock) if e["mode"] == "managed"}
     lines = old_path_lines(target, managed | set(lock.get("moved") or {}))
+    if lines is None:
+        print("Nothing was dropped: git couldn't list the lines that still name an old path.")
+        return 1
     if lines:
         for line in lines:
             print(f"OLD PATH  {line}")
