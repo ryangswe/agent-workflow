@@ -54,3 +54,9 @@ output from real repositories, and the owner's pre-run report stay in the owner'
 - **No `agy` runs (decision 6 in the plan).** The owner decided that no session runs `agy`, and
   that they do the Antigravity part themselves in Antigravity with Gemini. T1 is the owner's, and
   the pre-run report is withdrawn. T8 to T11 are on hold until the owner says who builds them.
+- **Workspace guard reinstalled after pull request 2 (T4).** At the owner's request, after pull
+  request 2 merged (4a089ac), `workflow-kit install-workspace-guard` ran from the main checkout at
+  that commit. It replaced the guard script and kept the existing settings entry.
+  `check-workspace-guard` then reported "wired, present and current". In a scratch kit repository
+  on `main`, the reinstalled guard blocked an edit with the lock and config at either path, and
+  allowed one on a feature branch. The copy it replaced let the edit through once they had moved.
