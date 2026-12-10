@@ -2,11 +2,12 @@
 
 - **Date:** 2026-12-10 (draft 6: the owner's choices applied, two fresh reviews of the folder move,
   and the Agentic workflow lead's review)
-- **Status:** Draft
+- **Status:** Approved (by the owner on 2026-12-10, draft 6, with the deny baseline on by default
+  in Antigravity)
 - **Branch:** `plan/multi-vendor`
 - **Source:** the owner's request of 2026-12-10 to make the kit usable by agent tools other than
   Claude Code, and their answers to draft 3's choices on the same day.
-- **Owner time, total:** about 70 minutes. That covers the remaining choice, two reinstalls of the
+- **Owner time, total:** about 70 minutes. That covers two reinstalls of the
   workspace guard, the live check in Antigravity (T11), and the local folder move (T2).
 
 ## Goal
@@ -37,7 +38,8 @@ This plan does not build the following.
 2. The repository and the project are renamed to `agent-workflow`, in place.
 3. The kit's own files leave `.claude/`, so the kit works with tools other than Claude Code. Only
    the files that a tool itself must find stay in that tool's folder.
-4. Open: see "The owner's remaining choice".
+4. The deny baseline applies in Antigravity by default, with the same per-project opt-out as in
+   Claude Code (see "The deny baseline in Antigravity").
 5. The owner runs the live check (T11).
 
 The session that drafted this plan builds it. The Agentic workflow lead may take over the kit's
@@ -392,7 +394,8 @@ The README and `docs/workflow.md` say this plainly. These work only in Claude Co
 - the desktop app's features;
 - the user-level workspace guard;
 - resuming an agent with `SendMessage`;
-- the deny baseline, unless the owner's remaining choice extends it;
+- the deny baseline's enforcement inside the tool itself. In Antigravity a hook enforces it, and a
+  hook can fail open;
 - any user-level Claude Code setting, deny rules included. None of them applies to an Antigravity
   session.
 
@@ -434,16 +437,16 @@ owner's private records:
 - **The old repository name.** GitHub's redirect works only while no new repository takes the old
   name, so the old name is never reused.
 
-### The owner's remaining choice
+### The deny baseline in Antigravity
 
-**Should the deny baseline also apply in Antigravity, or be left to each project?** It covers
+The owner chose, on 2026-12-10, to apply the deny baseline in Antigravity as well. It covers
 force-pushes, `sudo` and reading the files that hold real secrets (`.env`, `.env.local`,
 `.env.*.local` and `.env.production`).
 
 In Claude Code it already works per project. Every repository gets the rules by default and drops
 any of them by listing it under `permissions_deny_opt_out` in its config.
 
-Recommendation: do the same in Antigravity.
+In Antigravity it works the same way.
 
 - A repository that names Antigravity gets the same rules by default, and drops them with the same
   opt-out list. That keeps one policy for both tools, so a secret file is protected the same way
@@ -676,7 +679,7 @@ T5 to T7 are pull request 3.
   - Add `--format` and the Antigravity adapter to both hook scripts.
   - Write and merge the `agent-workflow` group in `.agents/hooks.json`, with both hooks and their
     timeouts.
-  - Add the deny baseline for Antigravity, if the owner chooses it, hooking the file-read tools T1
+  - Add the deny baseline for Antigravity, hooking the file-read tools T1
     recorded as well as `run_command`.
 - **Success criteria:**
   - The existing Claude Code hook tests pass unchanged.
