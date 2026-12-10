@@ -33,3 +33,13 @@ output from real repositories, and the owner's pre-run report stay in the owner'
     guard.
 
   The suite ran 159 tests: OK.
+- **Re-review of pull request 2.** The reviewer confirmed all earlier findings fixed and found
+  four more, now fixed:
+  - The sync skill now tells agents to pass a `WORKSPACE` line to the owner and not act on it.
+    The line itself says only the owner reinstalls the guard, from a merged kit commit.
+  - When the kit is not a git checkout, the line names the guard by its sha256 in place of
+    "unknown".
+  - The usage block lists sync's `--hooks-dir`.
+  - A lock that is not valid JSON stops `sync` and `status` with a clear message, not a traceback.
+
+  Two more tests cover these. The suite ran 161 tests: OK.

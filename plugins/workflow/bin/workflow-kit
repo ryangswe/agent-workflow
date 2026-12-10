@@ -3,7 +3,7 @@
 
     workflow-kit init    --target DIR --level light|full [--force]
     workflow-kit status  --target DIR
-    workflow-kit sync    --target DIR [--apply] [--level full]
+    workflow-kit sync    --target DIR [--apply] [--level full] [--hooks-dir DIR]
     workflow-kit resolve --target DIR PATH...
     workflow-kit exclude --target DIR PATH...
     workflow-kit check   --target DIR
@@ -133,7 +133,12 @@ def read_lock(target: Path) -> dict:
     path = lock_path(target)
     if not path.exists():
         sys.exit(f"{target} has no {LOCK}; run `workflow-kit init` first.")
-    lock = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        lock = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        sys.exit(f"{path} could not be read as JSON ({e}); fix or restore it from git, then retry.")
+    if not isinstance(lock, dict):
+        sys.exit(f"{path} is not a JSON object; fix or restore it from git, then retry.")
     lock.setdefault("excluded", [])
     return lock
 
@@ -403,12 +408,17 @@ def stale_workspace_guard(hooks_dir: Path) -> str:
     the kit's newer layout, and then guards nothing there."""
     script = hooks_dir / WORKSPACE_GUARD_NAME
     try:
-        if not script.exists() or sha(script.read_bytes()) == sha((KIT / "files" / GUARD_FILE).read_bytes()):
+        kit_sha = sha((KIT / "files" / GUARD_FILE).read_bytes())
+        if not script.exists() or sha(script.read_bytes()) == kit_sha:
             return ""
     except OSError:
         return ""
-    return (f"WORKSPACE {script} differs from the guard in this kit (kit {kit_version()}). "
-            "Run `workflow-kit install-workspace-guard` from this kit to bring it up to date.")
+    version = kit_version()
+    if version == "unknown":  # an installed plugin is not a git checkout: name the guard instead
+        version = f"guard sha256 {kit_sha[:12]}"
+    return (f"WORKSPACE {script} differs from the guard in this kit ({version}). This is for the "
+            "owner: they reinstall it with `workflow-kit install-workspace-guard` from a merged "
+            "kit commit. Do not reinstall it yourself.")
 
 
 def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | None = None) -> int:

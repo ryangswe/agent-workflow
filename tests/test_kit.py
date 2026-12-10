@@ -1150,6 +1150,8 @@ class BothLayoutsTests(unittest.TestCase):
             self.assertEqual(out.returncode, 1)
             self.assertIn("WORKSPACE", out.stdout)
             self.assertIn("install-workspace-guard", out.stdout)
+            self.assertIn("from a merged kit commit", out.stdout)
+            self.assertIn("Do not reinstall it yourself", out.stdout)
             self.assertEqual(self.repo.kit("sync", "--hooks-dir", str(hooks)).returncode, 0)  # dry run
             run(sys.executable, str(PLUGIN / "bin/workflow-kit"), "install-workspace-guard",
                 "--settings", str(settings), "--hooks-dir", str(hooks))
@@ -1158,6 +1160,32 @@ class BothLayoutsTests(unittest.TestCase):
                                            str(home / "none")).returncode, 0)  # not installed
         finally:
             shutil.rmtree(home)
+
+    def test_a_kit_outside_git_names_the_guard_by_its_hash(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        try:
+            shutil.copytree(PLUGIN, home / "plugin")
+            hooks = home / "hooks"
+            hooks.mkdir()
+            (hooks / "guard-kit-repos.py").write_text("# an older copy\n")
+            out = run(sys.executable, str(home / "plugin/bin/workflow-kit"), "sync", "--apply",
+                      "--target", str(self.p), "--hooks-dir", str(hooks))
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("(guard sha256 ", out.stdout)
+            self.assertNotIn("unknown", out.stdout)
+        finally:
+            shutil.rmtree(home)
+
+    def test_a_broken_new_lock_stops_sync_with_a_clear_message(self) -> None:
+        self.move_config_and_lock()
+        (self.p / ".agent-workflow/lock.json").write_text("")
+        for command in ("sync", "status"):
+            out = self.repo.kit(command)
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("lock.json could not be read as JSON", out.stderr)
+            self.assertNotIn("Traceback", out.stderr)
+        (self.p / ".agent-workflow/lock.json").write_text("[]")
+        self.assertIn("is not a JSON object", self.repo.kit("status").stderr)
 
 
 class KitConsistencyTests(unittest.TestCase):

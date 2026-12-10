@@ -18,7 +18,11 @@ description: Update the workflow kit's managed files (agents, skills, branch gua
 
 3. Run `workflow-kit sync --apply`. It writes the safe updates and records the new versions in
    `.claude/workflow.lock.json`. Files edited here stay untouched. It exits non-zero while any file
-   still needs review.
+   still needs review, or while it prints a `WORKSPACE` line.
+
+   A `WORKSPACE` line means the owner's workspace guard (in their own hooks folder, outside this
+   repository) is out of date. Pass it on to the owner word for word and do nothing else about it:
+   only the owner reinstalls that guard, from a merged kit commit.
 
    A managed file the repository does not want (say, the `executor` agent): delete it and run
    `workflow-kit exclude <path>`, or sync will restore it. An `orphan` is a file the kit dropped:
