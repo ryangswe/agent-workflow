@@ -154,8 +154,8 @@ In Claude Code:
 /plugin install workflow@agent-workflow
 ```
 
-If you added the marketplace before the rename, it is still listed as `claude-workflow`. Remove it
-and add it again under the new name: run `/plugin marketplace remove claude-workflow`, then the two
+If you added the marketplace before the rename, it is probably still listed as `claude-workflow`.
+Remove it and add it again under the new name: run `/plugin marketplace remove claude-workflow`, then the two
 commands above.
 
 If the repository is private, git on that machine must already have access (`gh auth login` and

@@ -4,7 +4,7 @@
   and the Agentic workflow lead's review)
 - **Status:** Approved (by the owner on 2026-12-10, draft 6, with the deny baseline on by default
   in Antigravity)
-- **Branch:** `plan/multi-vendor`
+- **Branches:** one per pull request, starting with `agent-workflow-rename` (pull request 1)
 - **Source:** the owner's request of 2026-12-10 to make the kit usable by agent tools other than
   Claude Code, and their answers to draft 3's choices on the same day.
 - **Owner time, total:** about 70 minutes. That covers two reinstalls of the
@@ -507,7 +507,7 @@ In Antigravity it works the same way.
 
 ### T2 — Rename the repository to `agent-workflow` (pull request 1)
 
-- **Status:** Pending
+- **Status:** In progress
 - **Depends on:** None
 - **Objective:** Rename the repository after checking that the name is free on GitHub, then update
   what the rename doesn't carry.
