@@ -54,3 +54,7 @@ output from real repositories, and the owner's pre-run report stay in the owner'
 - **No `agy` runs (decision 6 in the plan).** The owner decided that no session runs `agy`, and
   that they do the Antigravity part themselves in Antigravity with Gemini. T1 is the owner's, and
   the pre-run report is withdrawn. T8 to T11 are on hold until the owner says who builds them.
+- **Pull request 4 goes ahead without `agy` (decision 6).** The owner chose that this session
+  writes pull request 4's files from Antigravity's documentation, with no runs, and that the owner
+  tests them in Antigravity in T11. T8, T9 and T11 are pending again, and T11 now includes the
+  facts T1 would have checked.
