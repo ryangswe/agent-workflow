@@ -23,3 +23,13 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   script reads the new layout first and the old one second. Seven new tests in `BothLayoutsTests`
   cover the guard, the workspace guard, `check.py`, `workflow-kit` and the Stop checks in either
   layout. `python3 -m unittest discover -s tests` ran 153 tests: OK.
+- **Review of pull request 2.** A fresh reviewer found that T4's `sync --apply` check of the
+  workspace guard was missing, that the guard's docstring still named only the old layout, and
+  that a broken new file hid a good old one. It also found test gaps. All are fixed:
+  - `sync --apply` now exits 1 while an installed workspace guard differs from the kit's.
+  - A file that can't be read is skipped.
+  - `init` refuses a repository in the new layout.
+  - Six more tests cover the gaps, and the tests no longer compare against the user's own installed
+    guard.
+
+  The suite ran 159 tests: OK.

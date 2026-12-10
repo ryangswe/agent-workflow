@@ -78,12 +78,16 @@ CONFIG_PATHS = (os.path.join(".agent-workflow", "config.json"), os.path.join(".c
 
 def load_checks():
     """The configured checks, or None when there are none or the config is unusable."""
-    try:
-        path = next(p for p in (os.path.join(CHECKOUT, rel) for rel in CONFIG_PATHS) if os.path.exists(p))
-        with open(path, encoding="utf-8") as f:
-            raw = json.load(f).get("stop_checks")
-    except Exception:
-        return None
+    raw = None
+    for rel in CONFIG_PATHS:  # a config that can't be read is skipped, so a broken new one never
+        try:                  # hides a good old one
+            with open(os.path.join(CHECKOUT, rel), encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            continue
+        if isinstance(cfg, dict):
+            raw = cfg.get("stop_checks")
+            break
     if not isinstance(raw, list) or not raw:
         return None
     checks = []

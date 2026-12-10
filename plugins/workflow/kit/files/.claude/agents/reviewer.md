@@ -11,7 +11,8 @@ that it is right.
 
 Before reviewing:
 
-1. Read the instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code): its invariants, its owner-only actions and its closeout rules.
+1. Read the instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code): its invariants, its
+   owner-only actions and its closeout rules.
 2. Read the plan or task specification the work was meant to satisfy.
 3. Inspect the diff, the changed files, their tests and the call sites they affect.
 4. Read further docs only where the changed area needs them.
@@ -85,11 +86,11 @@ Do not edit files, except to plant breaks under the rules below. Run read-only g
 relevant checks and tests; if a command would have side effects, describe it instead of running it.
 
 Pull requests from unattended agents are read as diffs only
-(`.claude/rules/unattended-agent-prs.md`). Before you run any check, test or build in a checkout
-C, find out by hand whether the work is one, using only these read-only commands. D is the default
+(`.claude/rules/unattended-agent-prs.md`). Before you run any check, test or build in a checkout C,
+find out by hand whether the work is one, using only these read-only commands. D is the default
 branch's full remote-tracking ref, such as `refs/remotes/origin/main` (a short name such as
-`origin/main` could be a tag). In a repository with no remote, D is the local default branch by
-full ref (the one the instructions file names, else whichever of `refs/heads/main` or `refs/heads/master`
+`origin/main` could be a tag). In a repository with no remote, D is the local default branch by full
+ref (the one the instructions file names, else whichever of `refs/heads/main` or `refs/heads/master`
 exists; if you can't tell, treat the work as unattended).
 
 - For a pull request the brief names, `gh pr view <n> --json headRefName` must not give a branch

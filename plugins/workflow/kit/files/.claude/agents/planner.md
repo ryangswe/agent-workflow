@@ -12,12 +12,13 @@ current state), never for edits, commits, installs or builds that change the tre
 
 ## Read first
 
-the instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code): its orchestration rules set what a plan must cover, and its owner-only actions
-what must stay a gate. Read the docs it points to for the area the plan touches. If the repo has
-`docs/decisions.md`, check the index before proposing anything near a live decision, and read the
-detail entry (`rg -n -A2 '^## <date>' docs/decisions/<theme>.md`) for its rationale and rejected
-alternatives. Do not re-propose something already ruled out; if a decision should be revisited,
-say so and give the new reason.
+The instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code): its orchestration rules set what
+a plan must cover, and its owner-only actions what must stay a gate. Read the docs it points to for
+the area the plan touches. If the repo has `docs/decisions.md`, check the index before proposing
+anything near a live decision, and read the detail entry
+(`rg -n -A2 '^## <date>' docs/decisions/<theme>.md`) for its rationale and rejected alternatives. Do
+not re-propose something already ruled out; if a decision should be revisited, say so and give the
+new reason.
 
 ## What to produce
 

@@ -183,12 +183,13 @@ RETIRED_DENY_RULES = {
 
 
 def deny_opt_out(target: Path) -> list:
-    try:
-        path = next(target / rel for rel in CONFIG_PATHS if (target / rel).exists())
-        cfg = json.loads(path.read_text(encoding="utf-8"))
-        return list(cfg.get("permissions_deny_opt_out", []))
-    except Exception:
-        return []
+    for rel in CONFIG_PATHS:  # the first config that can be read; a broken new one is skipped
+        try:
+            cfg = json.loads((target / rel).read_text(encoding="utf-8"))
+            return list(cfg.get("permissions_deny_opt_out", []))
+        except Exception:
+            continue
+    return []
 
 
 def _unwire(event_groups: list, commands: set) -> bool:
@@ -316,6 +317,10 @@ def write_managed(dest: Path, entry: dict, data: bytes) -> None:
 
 
 def cmd_init(target: Path, level: str, force: bool) -> int:
+    if (target / NEW_LOCK).exists():
+        print(f"{target} has {NEW_LOCK}, the newer layout, which this kit version doesn't write; "
+              "use a kit version that does, or `sync` to update.")
+        return 1
     if lock_path(target).exists() and not force:
         print(f"{target} already has {LOCK}; use `sync` to update, or --force to re-run init.")
         return 1
@@ -392,7 +397,21 @@ def cmd_status(target: Path) -> int:
     return 0
 
 
-def cmd_sync(target: Path, apply: bool, level: str | None) -> int:
+def stale_workspace_guard(hooks_dir: Path) -> str:
+    """A message when the user-level workspace guard is installed but differs from this kit's guard;
+    empty when it is current or not installed. An out-of-date copy may not recognise a repository in
+    the kit's newer layout, and then guards nothing there."""
+    script = hooks_dir / WORKSPACE_GUARD_NAME
+    try:
+        if not script.exists() or sha(script.read_bytes()) == sha((KIT / "files" / GUARD_FILE).read_bytes()):
+            return ""
+    except OSError:
+        return ""
+    return (f"WORKSPACE {script} differs from the guard in this kit (kit {kit_version()}). "
+            "Run `workflow-kit install-workspace-guard` from this kit to bring it up to date.")
+
+
+def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | None = None) -> int:
     lock = read_lock(target)
     if level and LEVELS.index(level) < LEVELS.index(lock["level"]):
         sys.exit("sync never removes files: to go down a level, delete them and edit the lock by hand.")
@@ -459,7 +478,10 @@ def cmd_sync(target: Path, apply: bool, level: str | None) -> int:
             print("dry run: nothing written; re-run with --apply")
     if reviews:
         print(f"{reviews} file(s) need review before the repo is current with the kit.")
-    return 1 if reviews else 0
+    stale = stale_workspace_guard(hooks_dir) if apply and hooks_dir else ""
+    if stale:
+        print(stale)
+    return 1 if reviews or stale else 0
 
 
 def cmd_resolve(target: Path, paths: list[str]) -> int:
@@ -607,6 +629,8 @@ def main() -> int:
         if name == "sync":
             p.add_argument("--apply", action="store_true")
             p.add_argument("--level", choices=LEVELS, help="move up to this level")
+            p.add_argument("--hooks-dir", type=Path, default=USER_HOOKS,
+                           help="where the user-level workspace guard is installed, if it is")
         if name in ("resolve", "exclude"):
             p.add_argument("paths", nargs="+", metavar="PATH")
     for name in ("install-workspace-guard", "check-workspace-guard"):
@@ -624,7 +648,7 @@ def main() -> int:
     if args.cmd == "status":
         return cmd_status(target)
     if args.cmd == "sync":
-        return cmd_sync(target, args.apply, args.level)
+        return cmd_sync(target, args.apply, args.level, args.hooks_dir.expanduser())
     if args.cmd == "resolve":
         return cmd_resolve(target, args.paths)
     if args.cmd == "exclude":

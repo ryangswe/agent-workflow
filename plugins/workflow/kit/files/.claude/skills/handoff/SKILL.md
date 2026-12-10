@@ -56,7 +56,8 @@ size, offer this skill at the next natural break.
 5. **Print the starting prompt** in one code block, at most ten lines, for the owner to paste into
    a new session:
    - repository and branch;
-   - the model and effort the role runs on, from its agent file or the lead line in the instructions file;
+   - the model and effort the role runs on, from its agent file or the lead line in the instructions
+     file;
    - where to read: the plan and its section, the role's handoff file, or the handoff commit by
      its short hash;
    - the next step, in one line;
@@ -81,8 +82,8 @@ size, offer this skill at the next natural break.
 
 ## Keep it cheap to retire
 
-A session whose plans are current can be retired at any moment. Keep plan `Status:` lines and
-logs current at each closeout (the instructions file's "Close out"), not only at handoff, so the final
+A session whose plans are current can be retired at any moment. Keep plan `Status:` lines and logs
+current at each closeout (the instructions file's "Close out"), not only at handoff, so the final
 handoff is a small edit made while the cache is warm.
 
 Do not hand off what needs no handoff. If the work is finished and merged, or nothing is in

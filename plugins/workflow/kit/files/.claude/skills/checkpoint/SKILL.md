@@ -6,13 +6,14 @@ description: Verify a completed step before calling it done — typecheck, tests
 # Checkpoint
 
 Run every stage; do not skip one because the change "looks safe". Take the commands from the
-**Commands** section of the instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code). If a stage has no command there, say so and skip it.
+**Commands** section of the instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code). If a
+stage has no command there, say so and skip it.
 
 First, make sure the checkout holds no work from an unattended agent, which is read as a diff only
 (`.claude/rules/unattended-agent-prs.md`). Check by hand, with D the default branch's full
 remote-tracking ref, such as `refs/remotes/origin/main` (a short name could be a tag). In a
-repository with no remote, D is the local default branch by full ref (the one the instructions file names,
-else whichever of `refs/heads/main` or `refs/heads/master` exists; if you can't tell, stop).
+repository with no remote, D is the local default branch by full ref (the one the instructions file
+names, else whichever of `refs/heads/main` or `refs/heads/master` exists; if you can't tell, stop).
 
 - `git branch --show-current` must not start with `agent/` or `copilot/`.
 - With no remote, `git branch --list 'agent/*' 'copilot/*'` must print nothing: a local D
@@ -40,13 +41,14 @@ If any stage fails, stop and report it with its check record (below). Do not mov
 stage, and do not describe the step as done.
 
 5. **Live check**, only if the step changed something observable in a running surface (a page, a
-   server, a CLI's output). Start it the way the instructions file describes, exercise the change, and check
-   logs and the console for errors. For changes nothing can render yet, skip this and say why.
+   server, a CLI's output). Start it the way the instructions file describes, exercise the change,
+   and check logs and the console for errors. For changes nothing can render yet, skip this and say
+   why.
 
 ## Report
 
-For a stage skipped because the instructions file names no command for it, write one line saying so. Report
-each stage that ran as a check record: the command, its exit status and its last lines, up to
+For a stage skipped because the instructions file names no command for it, write one line saying so.
+Report each stage that ran as a check record: the command, its exit status and its last lines, up to
 five for a pass and up to twenty for a failure.
 
 ```text

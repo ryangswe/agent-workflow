@@ -55,8 +55,8 @@ More than one lead session can run at once (for example one on research beside o
 - Each lead owns its plan and its branch. It does not commit to another lead's branch or edit
   another lead's plan; anything cross-cutting goes to the owner.
 - Files every lead touches (the instructions file, `docs/decisions.md`, release notes, shared
-  contracts) change in small, separate commits. Merge the default branch in just before opening the PR. In a
-  decisions-index conflict keep both sides' lines, newest first.
+  contracts) change in small, separate commits. Merge the default branch in just before opening the
+  PR. In a decisions-index conflict keep both sides' lines, newest first.
 - A shared-contract change can break another lead's branch: say so in the PR description.
 - One branch at a time bumps a given version; check the release notes on the default branch first.
 - A lead claims the single-instance resources it needs in its plan; if another active plan already
