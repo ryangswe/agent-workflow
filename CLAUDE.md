@@ -1,4 +1,4 @@
-# claude-workflow
+# agent-workflow
 
 The workflow kit: files copied into other repositories (`plugins/workflow/kit/`), the script that
 copies and updates them (`plugins/workflow/bin/workflow-kit`), and the plugin skills that drive it

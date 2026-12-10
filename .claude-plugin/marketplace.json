@@ -1,7 +1,7 @@
 {
-  "name": "claude-workflow",
+  "name": "agent-workflow",
   "owner": { "name": "Raymond Yang" },
-  "description": "A repo-committed agentic workflow for Claude Code: roles, review gates, a decisions record and plans, kept honest by checks.",
+  "description": "A repo-committed agentic workflow for coding agents (Claude Code today, Antigravity in progress): roles, review gates, a decisions record and plans, kept honest by checks.",
   "plugins": [
     {
       "name": "workflow",

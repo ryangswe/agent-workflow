@@ -115,7 +115,7 @@ flowchart TB
 ```mermaid
 %%{init: {"flowchart": {"curve": "step", "nodeSpacing": 40, "rankSpacing": 50, "padding": 14, "wrappingWidth": 260}}}%%
 flowchart TB
-  kit["<b>claude-workflow kit</b>"]:::file
+  kit["<b>agent-workflow kit</b>"]:::file
   repo["<b>Your repository</b><br/>CLAUDE.md · .claude/ · docs/<br/>all committed"]:::check
   local["Local sessions"]:::lead
   cloud["Cloud sessions"]:::lead
