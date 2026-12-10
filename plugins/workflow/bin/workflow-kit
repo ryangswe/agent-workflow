@@ -7,6 +7,7 @@
     workflow-kit resolve --target DIR PATH...
     workflow-kit exclude --target DIR PATH...
     workflow-kit drop-stubs --target DIR
+    workflow-kit split-instructions --target DIR [--apply]
     workflow-kit check   --target DIR
     workflow-kit install-workspace-guard [--settings FILE] [--hooks-dir DIR]
     workflow-kit check-workspace-guard   [--settings FILE] [--hooks-dir DIR]
@@ -37,6 +38,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -203,8 +205,14 @@ def seed_bytes(entry: dict) -> bytes:
     return source(entry).read_bytes().replace(b"{{TODAY}}", date.today().isoformat().encode())
 
 
+def render_antigravity_always_on_rule(entry: dict, tools: tuple[str, ...]) -> bytes:
+    """Antigravity loads a rule in every session only when its header says `trigger: always_on`.
+    Claude Code loads a rule with no header in every session, so its copy is the source as it is."""
+    return b"---\ntrigger: always_on\n---\n\n" + source(entry).read_bytes()
+
+
 # Functions that build a file from the repository's tools, by the name an entry gives as "render".
-RENDERERS: dict = {}
+RENDERERS: dict = {"antigravity-always-on-rule": render_antigravity_always_on_rule}
 
 
 def entry_bytes(entry: dict, tools: tuple[str, ...]) -> bytes:
@@ -827,6 +835,43 @@ def cmd_drop_stubs(target: Path) -> int:
     return 0
 
 
+# Lines that concern Claude Code alone: its name, its models, its folder and its own tools.
+CLAUDE_ONLY = re.compile(r"\bClaude\b|\b(Opus|Sonnet|Haiku|Fable)\b|\.claude/|\bSendMessage\b")
+
+
+def cmd_split_instructions(target: Path, apply: bool) -> int:
+    """Move CLAUDE.md's text into AGENTS.md, which every tool reads, and leave a short CLAUDE.md that
+    imports it. Lists the lines that concern Claude Code alone, for a person to move back."""
+    claude, agents = target / "CLAUDE.md", target / "AGENTS.md"
+    if agents.exists():
+        print("AGENTS.md already exists, so nothing was changed. Merge the two by hand: move "
+              "CLAUDE.md's text into AGENTS.md, keep only what concerns Claude Code alone in "
+              "CLAUDE.md, and make its first line `@AGENTS.md`.")
+        return 1
+    if not claude.exists():
+        sys.exit("There is no CLAUDE.md to split.")
+    lock = read_lock(target)
+    shared = next(e for e in entries_for(lock["level"], tools=("claude", "antigravity"))
+                  if e["target"] == "CLAUDE.md")
+    text = claude.read_text(encoding="utf-8")
+    lines = [(n, line) for n, line in enumerate(text.splitlines(), 1) if CLAUDE_ONLY.search(line)]
+    if apply:
+        claude.rename(agents)
+        claude.write_bytes(entry_bytes(shared, ("claude", "antigravity")))
+        print("moved     CLAUDE.md -> AGENTS.md")
+        print("wrote     CLAUDE.md (imports AGENTS.md; add only what concerns Claude Code alone)")
+    else:
+        print("would move CLAUDE.md -> AGENTS.md, and write a short CLAUDE.md that imports it")
+    if lines:
+        print("REVIEW    these lines of AGENTS.md concern Claude Code alone; move each one to CLAUDE.md "
+              "by hand, or reword it for every tool:")
+        for n, line in lines:
+            print(f"AGENTS.md:{n}: {line.strip()}")
+    if not apply:
+        print("dry run: nothing written; re-run with --apply")
+    return 0
+
+
 def cmd_check(target: Path) -> int:
     checker = next((target / rel for rel in CHECK_PATHS if (target / rel).exists()), target / CHECK_PATHS[-1])
     if not checker.exists():
@@ -935,7 +980,8 @@ def cmd_check_workspace_guard(settings_path: Path, hooks_dir: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "status", "sync", "resolve", "exclude", "drop-stubs", "check"):
+    for name in ("init", "status", "sync", "resolve", "exclude", "drop-stubs", "split-instructions",
+                 "check"):
         p = sub.add_parser(name)
         p.add_argument("--target", default=".", help="repository root (default: .)")
         if name == "init":
@@ -951,6 +997,8 @@ def main() -> int:
             p.add_argument("--add-tool", choices=TOOLS, help="also set the repository up for this tool")
         if name in ("resolve", "exclude"):
             p.add_argument("paths", nargs="+", metavar="PATH")
+        if name == "split-instructions":
+            p.add_argument("--apply", action="store_true")
     for name in ("install-workspace-guard", "check-workspace-guard"):
         p = sub.add_parser(name)
         p.add_argument("--settings", type=Path, default=USER_SETTINGS)
@@ -973,6 +1021,8 @@ def main() -> int:
         return cmd_exclude(target, args.paths)
     if args.cmd == "drop-stubs":
         return cmd_drop_stubs(target)
+    if args.cmd == "split-instructions":
+        return cmd_split_instructions(target, args.apply)
     return cmd_check(target)
 
 

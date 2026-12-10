@@ -19,6 +19,60 @@
       "variant": "claude-only"
     },
     {
+      "target": "CLAUDE.md",
+      "source": "CLAUDE.shared.light.md",
+      "mode": "seeded",
+      "levels": [
+        "light"
+      ],
+      "variant": "shared"
+    },
+    {
+      "target": "AGENTS.md",
+      "source": "AGENTS.light.md",
+      "mode": "seeded",
+      "levels": [
+        "light"
+      ],
+      "variant": "shared"
+    },
+    {
+      "target": "AGENTS.md",
+      "source": "AGENTS.light.md",
+      "mode": "seeded",
+      "levels": [
+        "light"
+      ],
+      "variant": "antigravity-only"
+    },
+    {
+      "target": "CLAUDE.md",
+      "source": "CLAUDE.shared.full.md",
+      "mode": "seeded",
+      "levels": [
+        "full"
+      ],
+      "variant": "shared"
+    },
+    {
+      "target": "AGENTS.md",
+      "source": "AGENTS.full.md",
+      "mode": "seeded",
+      "levels": [
+        "full"
+      ],
+      "variant": "shared"
+    },
+    {
+      "target": "AGENTS.md",
+      "source": "AGENTS.full.md",
+      "mode": "seeded",
+      "levels": [
+        "full"
+      ],
+      "variant": "antigravity-only"
+    },
+    {
       "target": ".agent-workflow/config.json",
       "source": ".agent-workflow/config.json",
       "mode": "seeded",
@@ -119,7 +173,7 @@
     },
     {
       "target": ".claude/rules/unattended-agent-prs.md",
-      "source": ".claude/rules/unattended-agent-prs.md",
+      "source": ".agent-workflow/rules/unattended-agent-prs.md",
       "mode": "managed",
       "levels": [
         "light",
@@ -127,6 +181,31 @@
       ],
       "tools": [
         "claude"
+      ]
+    },
+    {
+      "target": ".agents/rules/unattended-agent-prs.md",
+      "source": ".agent-workflow/rules/unattended-agent-prs.md",
+      "render": "antigravity-always-on-rule",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ]
+    },
+    {
+      "target": ".agents/rules/workflow-decisions.md",
+      "source": ".agents/rules/workflow-decisions.md",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "tools": [
+        "antigravity"
       ]
     },
     {
@@ -151,6 +230,18 @@
       ]
     },
     {
+      "target": ".agents/skills/checkpoint/SKILL.md",
+      "source": ".claude/skills/checkpoint/SKILL.md",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ]
+    },
+    {
       "target": ".claude/skills/handoff/SKILL.md",
       "source": ".claude/skills/handoff/SKILL.md",
       "mode": "managed",
@@ -163,6 +254,18 @@
       ]
     },
     {
+      "target": ".agents/skills/handoff/SKILL.md",
+      "source": ".claude/skills/handoff/SKILL.md",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ]
+    },
+    {
       "target": ".claude/skills/gc/SKILL.md",
       "source": ".claude/skills/gc/SKILL.md",
       "mode": "managed",
@@ -172,6 +275,18 @@
       ],
       "tools": [
         "claude"
+      ]
+    },
+    {
+      "target": ".agents/skills/gc/SKILL.md",
+      "source": ".claude/skills/gc/SKILL.md",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "tools": [
+        "antigravity"
       ]
     },
     {
@@ -216,6 +331,17 @@
       ],
       "tools": [
         "claude"
+      ]
+    },
+    {
+      "target": ".agents/skills/parallel-work/SKILL.md",
+      "source": ".claude/skills/parallel-work/SKILL.md",
+      "mode": "managed",
+      "levels": [
+        "full"
+      ],
+      "tools": [
+        "antigravity"
       ]
     },
     {
