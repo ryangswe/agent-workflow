@@ -43,3 +43,14 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   - A lock that is not valid JSON stops `sync` and `status` with a clear message, not a traceback.
 
   Two more tests cover these. The suite ran 161 tests: OK.
+- **T2, after pull request 1 merged.** Both remaining criteria passed, so T2 is complete.
+  - In a throwaway Claude Code config folder, `claude plugin marketplace add
+    ryangswe/agent-workflow` added the marketplace `agent-workflow`, and `claude plugin install
+    workflow@agent-workflow` installed `workflow` at the merge commit.
+  - A dry-run `workflow-kit sync` from the merged main, in one kit repository, exited 0 and listed
+    the expected updates. It changed no file there.
+- **Pull request 2 after the merge.** Pull request 1 was squash-merged, so main was merged into
+  `both-layouts` and the plan files were taken from main. The suite ran 161 tests: OK.
+- **No `agy` runs (decision 6 in the plan).** The owner decided that no session runs `agy`, and
+  that they do the Antigravity part themselves in Antigravity with Gemini. T1 is the owner's, and
+  the pre-run report is withdrawn. T8 to T11 are on hold until the owner says who builds them.
