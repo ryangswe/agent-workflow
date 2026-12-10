@@ -11,13 +11,14 @@
 
 <!-- fill: the exact commands to install, typecheck/lint, test, build and run. /checkpoint reads
 this section. -->
-- Workflow check: `python3 .claude/workflow/check.py`
+- Workflow check: `python3 .agent-workflow/check.py`
 
 ## Working agreements
 
 - **Never change files on the default branch** (`main`/`master`). Branch first
-  (`git checkout -b <slug>`). `.claude/hooks/guard-default-branch.py` blocks edits, `git commit`
-  and pushes to it as a backstop, but does not judge other shell writes (`sed -i`, `>>`).
+  (`git checkout -b <slug>`). `.agent-workflow/hooks/guard-default-branch.py` blocks edits,
+  `git commit` and pushes to it as a backstop, but does not judge other shell writes (`sed -i`,
+  `>>`).
 - Stage explicit paths; never `git add .` or a whole directory.
 - Record decisions a later session could plausibly reopen (direction, architecture, contracts,
   security, rejected alternatives): one line in the auto-loaded index @docs/decisions.md and the

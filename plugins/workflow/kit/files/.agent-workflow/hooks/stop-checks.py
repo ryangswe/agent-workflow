@@ -2,7 +2,7 @@
 """Stop checks: hold a session that broke a check which passed earlier in the same session.
 
 Installed by the workflow kit (managed: `workflow-kit sync` updates it). It does nothing until the
-repository lists checks under "stop_checks" in .claude/workflow.json:
+repository lists checks under "stop_checks" in .agent-workflow/config.json:
 
     "stop_checks": [
       {"name": "tests", "command": "python3 -m unittest", "timeout_seconds": 60}

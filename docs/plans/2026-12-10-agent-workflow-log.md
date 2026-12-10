@@ -54,3 +54,82 @@ output from real repositories, and the owner's pre-run report stay in the owner'
 - **No `agy` runs (decision 6 in the plan).** The owner decided that no session runs `agy`, and
   that they do the Antigravity part themselves in Antigravity with Gemini. T1 is the owner's, and
   the pre-run report is withdrawn. T8 to T11 are on hold until the owner says who builds them.
+- **Pull request 4 goes ahead without `agy` (decision 6).** The owner chose that this session
+  writes pull request 4's files from Antigravity's documentation, with no runs, and that the owner
+  tests them in Antigravity in T11. T8, T9 and T11 are pending again, and T11 now includes the
+  facts T1 would have checked.
+- **Workspace guard reinstalled after pull request 2 (T4).** At the owner's request, after pull
+  request 2 merged (4a089ac), `workflow-kit install-workspace-guard` ran from the main checkout at
+  that commit. It replaced the guard script and kept the existing settings entry.
+  `check-workspace-guard` then reported "wired, present and current". In a scratch kit repository
+  on `main`, the reinstalled guard blocked an edit with the lock and config at either path, and
+  allowed one on a feature branch. The copy it replaced let the edit through once they had moved.
+- **T5, the move (pull request 3).** The kit's own files now live in `.agent-workflow/`, and the
+  first `sync --apply` with this kit moves a repository there. `MoveTests` covers each of T5's
+  success criteria.
+  - **How the build differs from the plan's wording.**
+    - "legacy" is one flag on the lock, not a mark on each stub's entry. Each value in `files`
+      stays a plain sha256.
+    - Edited files that the move leaves at their old path are listed under a new optional lock key,
+      `moved`.
+    - The check for an edited script asks whether the copy names `.agent-workflow`, not whether its
+      hash matches pull request 2's. This accepts exactly the copies that can read the new config:
+      pull request 2's version, edits on top of it, and copies merged by hand.
+    - `gc.py` doesn't read the config, so only the guard, the Stop checks and `check.py` are
+      checked.
+  - **Stubs go together, through `drop-stubs`.** Writing the move turned up a hazard. The workspace
+    guard installed after pull request 2 treats an excluded `.claude/hooks/guard-default-branch.py`
+    as the repository opting out of the guard. Excluding the guard's stub would therefore have
+    turned the workspace guard off for that repository. So `exclude` now refuses a stub path, and
+    `workflow-kit drop-stubs` removes all three once no tracked line names an old path. The hook
+    wiring now looks only at the new paths when it decides what is excluded.
+  - **A dry run and an apply on a copy of one real kit repository** (a fresh clone, on a new
+    branch). The dry run exited 0 and changed nothing. `sync --apply` exited 0: it moved five files
+    and the config, wired the hooks at their new paths, added the ask rule, wrote the three stubs,
+    and listed 11 tracked lines that name old paths. The repository's own `check.py` then passed,
+    and a second `sync --apply` exited 0 and changed nothing.
+- **Review of T5.** A fresh reviewer synced repositories made by three earlier kits and found two
+  major bugs, both now fixed and tested:
+  - `drop-stubs` could never succeed once the lock was committed, because the lock's own keys name
+    the old paths. The lock, dated plans and the decisions archive are no longer listed as OLD PATH
+    lines. Those are records, and rewriting them shouldn't block anything.
+  - A sync cut short partway left a repository half-moved, and the next run took the stubs for
+    edited scripts. Old files are now removed only after the new ones are written and before the
+    lock is, and a stub already at an old path counts as unedited.
+  - The smaller findings are fixed too:
+    - a dry run no longer lists hook commands it would rewrite, or seeds a config it would move;
+    - `drop-stubs` refuses when git can't list the lines;
+    - diffs of files that aren't UTF-8 no longer crash.
+  - **Kept as they are, and reported to the owner:**
+    - Stubs go to every moved repository, including one whose old lock lacked the Stop checks.
+      That stub is harmless.
+    - Every `REVIEW` note about a hook now exits non-zero, as the plan says. A repository that
+      deliberately keeps its own guard matcher or command gets exit 1 from every sync.
+  - A rerun on a fresh copy of the real repository, with the lock committed, listed six lines that
+    still name old paths, and none from the lock.
+- **T6, tools.** The lock's `tools` (a missing field means Claude Code alone), `init --tools`,
+  `sync --add-tool`, the tools in `status`, and manifest entries that name tools, are rendered, or
+  are a seed variant. Every command reads a kit file through `entry_bytes()`. `ToolsTests` covers
+  T6's criteria.
+- **T7, instructions, rules and skill copies.** These are built from Antigravity's documentation
+  (decision 6), and the owner's tests in T11 check them.
+  - New seeds: tool-neutral `AGENTS.md` seeds, and a short `CLAUDE.md` that imports them.
+  - Antigravity gets the always-on rule, rendered with a `trigger: always_on` header, the
+    decisions-index rule (`@[decisions index](../../docs/decisions.md)`) and copies of the skills.
+  - `split-instructions` is new.
+  - `check.py` gains these rules: the instruction files for each set of tools, Antigravity's
+    24,000-byte cut with includes expanded, identical skill copies, and known `trigger:` values.
+  - `InstructionsTests` covers T7's criteria. The suite ran OK.
+- **Re-review of pull request 3.** The reviewer confirmed that findings 1 to 4 and 7 are fixed,
+  and that T6 and T7 meet their spec. It ran the new `check.py` read-only against the seven kit
+  repositories, and all seven passed. It found four minor problems, all now fixed and tested:
+  - A Claude-only repository with another tool's `.agents/` folder failed `check.py`. The
+    `.agents/` checks now run only when the lock names Antigravity.
+  - A dry run hid a hand-changed hook command that the apply then listed. The filter now compares
+    the whole command.
+  - Only a closed dated plan, and its log, counts as a record. An open plan's lines are listed,
+    because someone may still follow its steps.
+  - The note after `--add-tool` now says `check.py` fails until the split. When `AGENTS.md`
+    already exists, it says to merge by hand.
+
+  The suite ran OK.

@@ -10,9 +10,10 @@ sessions alike. `workflow-kit` (on PATH while this plugin is enabled) does the c
 parts that need judgement: choosing the level and filling in `CLAUDE.md`.
 
 1. **Check the repository.** Confirm you are at its root and on a feature branch, not
-   `main`/`master` (create one: `git checkout -b workflow-kit`). If `.claude/workflow.lock.json`
+   `main`/`master` (create one: `git checkout -b workflow-kit`). If `.agent-workflow/lock.json`
    exists, the kit is already here: run `workflow-kit status` and switch to the upgrade steps
-   below if the owner wants the full level.
+   below if the owner wants the full level. If `.claude/workflow.lock.json` exists instead, the
+   kit is here in its older layout: use the `sync` skill, which moves it.
 
 2. **Choose the level with the owner.** Recommend one:
    - **light**: `CLAUDE.md`, the branch guard, the `reviewer` and `Explore` agents with the review
@@ -21,13 +22,18 @@ parts that need judgement: choosing the level and filling in `CLAUDE.md`.
    - **full**: adds the `planner`, `architect` and `executor` agents, the `parallel-work` skill,
      plans with their template, and the orchestration rules. For multi-session programmes.
 
+   **Which tools?** Ask which agent tools will work in this repository: Claude Code, Antigravity
+   or both. The default is Claude Code alone. The kit's own files in `.agent-workflow/` are shared;
+   each tool also gets its own instructions, skills and agents.
+
    **Public repository?** Everything this writes gets committed and published. Ask the owner
    whether internal process notes may be public; if not, stop and say so.
 
-3. **Copy the kit:** `workflow-kit init --level <light|full>`. Report any `CONFLICT` line (an
-   existing file the kit would replace) to the owner; do not re-run with `--force` without their say.
-   If the repository already had a `CLAUDE.md`, init kept it: merge the kit's sections into it
-   (the skeletons are in the plugin's `kit/seeds/`), keeping what was there.
+3. **Copy the kit:**
+   `workflow-kit init --level <light|full> --tools <claude|antigravity|claude,antigravity>`. Report
+   any `CONFLICT` line (an existing file the kit would replace) to the owner; do not re-run with
+   `--force` without their say. If the repository already had a `CLAUDE.md`, init kept it: merge the
+   kit's sections into it (the skeletons are in the plugin's `kit/seeds/`), keeping what was there.
 
 4. **Fill in `CLAUDE.md`.** Replace every `<!-- fill: ... -->` from what the repository shows:
    its README, manifest files (package.json, pyproject.toml, Cargo.toml…), CI config and layout.
@@ -36,9 +42,9 @@ parts that need judgement: choosing the level and filling in `CLAUDE.md`.
    `docs/decisions/process.md` the same way.
 
 5. **Wire the check into CI or the test suite** if the repository has either, so
-   `python3 .claude/workflow/check.py` runs on every change. Show the owner the change.
+   `python3 .agent-workflow/check.py` runs on every change. Show the owner the change.
 
-6. **Verify:** `python3 .claude/workflow/check.py` passes; stage the new files by explicit path and
+6. **Verify:** `python3 .agent-workflow/check.py` passes; stage the new files by explicit path and
    commit (`chore: set up the workflow kit (<level>)`). Do not push unless the owner asks.
 
 ## Moving up to full
@@ -54,5 +60,5 @@ parts that need judgement: choosing the level and filling in `CLAUDE.md`.
 - the light file's "Review and verification" section is replaced by "Review, integration and
   closeout".
 
-Fill the new comments, run `python3 .claude/workflow/check.py` (it fails until `parallel-work` is
+Fill the new comments, run `python3 .agent-workflow/check.py` (it fails until `parallel-work` is
 named) and commit.

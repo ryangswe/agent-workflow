@@ -7,6 +7,7 @@ Standard library only. Each test works in a fresh temporary git repository.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -22,6 +23,37 @@ PLUGIN = ROOT / "plugins" / "workflow"
 
 def run(*args: str, cwd: Path | None = None, stdin: str | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(list(args), cwd=cwd, input=stdin, capture_output=True, text=True)
+
+
+# The kit's own files in the old layout (.claude/) and their paths in the new one (.agent-workflow/).
+OLD_TO_NEW = {
+    ".claude/hooks/guard-default-branch.py": ".agent-workflow/hooks/guard-default-branch.py",
+    ".claude/hooks/stop-checks.py": ".agent-workflow/hooks/stop-checks.py",
+    ".claude/workflow/check.py": ".agent-workflow/check.py",
+    ".claude/workflow/gc.py": ".agent-workflow/gc.py",
+    ".claude/review-checklists.md": ".agent-workflow/review-checklists.md",
+}
+
+
+def make_old_layout(p: Path) -> None:
+    """Turn a repository the kit just set up into the old layout an earlier kit wrote: the lock, the
+    config, the scripts and the checklists back in .claude/, the lock's keys and the hook commands
+    naming the old paths, and no ask rule. The files keep today's contents."""
+    new_to_old = {new: old for old, new in OLD_TO_NEW.items()}
+    for new, old in new_to_old.items():
+        if (p / new).exists():
+            (p / old).parent.mkdir(parents=True, exist_ok=True)
+            (p / new).rename(p / old)
+    lock = json.loads((p / ".agent-workflow/lock.json").read_text())
+    lock["files"] = {new_to_old.get(k, k): v for k, v in lock["files"].items()}
+    lock["excluded"] = [new_to_old.get(k, k) for k in lock["excluded"]]
+    (p / ".claude/workflow.lock.json").write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
+    (p / ".agent-workflow/config.json").rename(p / ".claude/workflow.json")
+    shutil.rmtree(p / ".agent-workflow")
+    settings = json.loads((p / ".claude/settings.json").read_text().replace(".agent-workflow/hooks/",
+                                                                           ".claude/hooks/"))
+    settings["permissions"].pop("ask", None)
+    (p / ".claude/settings.json").write_text(json.dumps(settings, indent=2) + "\n")
 
 
 class Repo:
@@ -47,7 +79,7 @@ class Repo:
                    "--target", str(self.path))
 
     def check(self) -> subprocess.CompletedProcess:
-        return run(sys.executable, str(self.path / ".claude/workflow/check.py"),
+        return run(sys.executable, str(self.path / ".agent-workflow/check.py"),
                    "--root", str(self.path))
 
     def close(self) -> None:
@@ -65,14 +97,14 @@ class InitTests(unittest.TestCase):
         out = self.repo.kit("init", "--level", "light")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         p = self.repo.path
-        for f in ("CLAUDE.md", ".claude/agents/reviewer.md", ".claude/review-checklists.md",
+        for f in ("CLAUDE.md", ".claude/agents/reviewer.md", ".agent-workflow/review-checklists.md",
                   ".claude/agents/explore.md", ".claude/skills/checkpoint/SKILL.md", ".claude/skills/handoff/SKILL.md",
-                  ".claude/workflow/check.py",
-                  ".claude/hooks/guard-default-branch.py", "docs/decisions.md"):
+                  ".agent-workflow/check.py",
+                  ".agent-workflow/hooks/guard-default-branch.py", "docs/decisions.md"):
             self.assertTrue((p / f).exists(), f)
         self.assertFalse((p / ".claude/agents/planner.md").exists())
         self.assertNotIn("{{TODAY}}", (p / "docs/decisions.md").read_text())
-        lock = json.loads((p / ".claude/workflow.lock.json").read_text())
+        lock = json.loads((p / ".agent-workflow/lock.json").read_text())
         self.assertEqual(lock["level"], "light")
         self.assertIn(".claude/agents/reviewer.md", lock["files"])
         self.assertNotIn("CLAUDE.md", lock["files"])  # seeded files are not tracked
@@ -121,7 +153,7 @@ class InitTests(unittest.TestCase):
         out = self.repo.kit("init", "--level", "light")
         self.assertNotEqual(out.returncode, 0)
         self.assertFalse((p / "CLAUDE.md").exists())
-        self.assertFalse((p / ".claude/workflow.lock.json").exists())
+        self.assertFalse((p / ".agent-workflow/lock.json").exists())
 
     def test_init_twice_is_refused(self) -> None:
         self.repo.kit("init", "--level", "light")
@@ -230,7 +262,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.status()[".claude/agents/reviewer.md"], "current")
 
     def test_executable_bit_is_kept_on_update(self) -> None:
-        f = ".claude/hooks/guard-default-branch.py"
+        f = ".agent-workflow/hooks/guard-default-branch.py"
         with open(self.kit_files / f, "a") as fh:
             fh.write("\n# update\n")
         self.repo.kit("sync", "--apply")
@@ -301,11 +333,11 @@ class SyncTests(unittest.TestCase):
     def test_a_hand_changed_stop_hook_is_reported_not_rewritten(self) -> None:
         path = self.repo.path / ".claude/settings.json"
         settings = json.loads(path.read_text())
-        settings["hooks"]["Stop"][0]["hooks"][0]["command"] = "python3 .claude/hooks/stop-checks.py stop"
+        settings["hooks"]["Stop"][0]["hooks"][0]["command"] = "python3 .agent-workflow/hooks/stop-checks.py stop"
         path.write_text(json.dumps(settings))
         out = self.repo.kit("sync", "--apply").stdout
         self.assertIn("REVIEW    .claude/settings.json: the Stop checks' Stop hook", out)
-        self.assertEqual(self.commands("Stop"), ["python3 .claude/hooks/stop-checks.py stop"])
+        self.assertEqual(self.commands("Stop"), ["python3 .agent-workflow/hooks/stop-checks.py stop"])
 
     def test_an_old_guard_command_moves_to_the_form_that_survives_a_missing_script(self) -> None:
         path = self.repo.path / ".claude/settings.json"
@@ -313,14 +345,14 @@ class SyncTests(unittest.TestCase):
         old = 'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-default-branch.py"'
         settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = old
         path.write_text(json.dumps(settings))
-        self.assertIn("branch guard now exits 0", self.repo.kit("sync", "--apply").stdout)
+        self.assertIn("branch guard hook now runs the kit's current command", self.repo.kit("sync", "--apply").stdout)
         guard = [c for c in self.commands("PreToolUse") if "guard-default-branch.py" in c]
         self.assertEqual(len(guard), 1)
         self.assertIn('[ -f "$f" ] || exit 0', guard[0])
 
     def test_wired_commands_exit_0_when_their_script_is_missing(self) -> None:
         env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.repo.path)}
-        for f in (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py"):
+        for f in (".agent-workflow/hooks/guard-default-branch.py", ".agent-workflow/hooks/stop-checks.py"):
             (self.repo.path / f).unlink()
         for command in self.commands("PreToolUse") + self.commands("Stop"):
             result = subprocess.run(["sh", "-c", command], input="{}", capture_output=True,
@@ -328,7 +360,7 @@ class SyncTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, command)
 
     def test_an_excluded_hook_is_unwired_and_stays_unwired(self) -> None:
-        for f in (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py"):
+        for f in (".agent-workflow/hooks/guard-default-branch.py", ".agent-workflow/hooks/stop-checks.py"):
             (self.repo.path / f).unlink()
             self.assertIn("sync --apply", self.repo.kit("exclude", f).stdout)
         out = self.repo.kit("sync", "--apply").stdout
@@ -344,10 +376,10 @@ class SyncTests(unittest.TestCase):
     def test_a_hand_changed_entry_for_an_excluded_guard_is_reported(self) -> None:
         path = self.repo.path / ".claude/settings.json"
         settings = json.loads(path.read_text())
-        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "python3 .claude/hooks/guard-default-branch.py"
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "python3 .agent-workflow/hooks/guard-default-branch.py"
         path.write_text(json.dumps(settings))
-        (self.repo.path / ".claude/hooks/guard-default-branch.py").unlink()
-        self.repo.kit("exclude", ".claude/hooks/guard-default-branch.py")
+        (self.repo.path / ".agent-workflow/hooks/guard-default-branch.py").unlink()
+        self.repo.kit("exclude", ".agent-workflow/hooks/guard-default-branch.py")
         out = self.repo.kit("sync", "--apply").stdout
         self.assertIn("REVIEW    .claude/settings.json: the branch guard is excluded", out)
 
@@ -379,7 +411,7 @@ class SyncTests(unittest.TestCase):
         settings = json.loads(path.read_text())
         settings["permissions"]["deny"].remove("Read(**/.env)")
         path.write_text(json.dumps(settings))
-        cfg = self.repo.path / ".claude/workflow.json"
+        cfg = self.repo.path / ".agent-workflow/config.json"
         cfg.write_text(json.dumps({**json.loads(cfg.read_text()),
                                    "permissions_deny_opt_out": ["Read(**/.env)"]}))
         self.repo.kit("sync", "--apply")
@@ -419,7 +451,7 @@ class SyncTests(unittest.TestCase):
         self.assertTrue((self.repo.path / ".claude/agents/planner.md").exists())
         self.assertTrue((self.repo.path / "docs/plans/README.md").exists())
         self.assertEqual((self.repo.path / "CLAUDE.md").read_text(), before)
-        lock = json.loads((self.repo.path / ".claude/workflow.lock.json").read_text())
+        lock = json.loads((self.repo.path / ".agent-workflow/lock.json").read_text())
         self.assertEqual(lock["level"], "full")
 
 
@@ -438,7 +470,7 @@ class CheckTests(unittest.TestCase):
         return out.stdout
 
     def set_stop_checks(self, value) -> None:
-        f = self.p / ".claude/workflow.json"
+        f = self.p / ".agent-workflow/config.json"
         f.write_text(json.dumps({**json.loads(f.read_text()), "stop_checks": value}))
 
     def test_good_stop_checks_pass(self) -> None:
@@ -506,7 +538,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.repo.check().returncode, 0, self.repo.check().stdout)
 
     def test_the_theme_cap_is_off_when_unset(self) -> None:
-        cfg = self.p / ".claude/workflow.json"
+        cfg = self.p / ".agent-workflow/config.json"
         cfg.write_text(json.dumps({k: v for k, v in json.loads(cfg.read_text()).items()
                                    if k != "decisions_theme_max_bytes"}))
         theme = self.p / "docs/decisions/process.md"
@@ -546,7 +578,7 @@ class GuardTests(unittest.TestCase):
         self.repo = Repo()
         self.repo.kit("init", "--level", "light")
         self.p = self.repo.path
-        self.guard = self.p / ".claude/hooks/guard-default-branch.py"
+        self.guard = self.p / ".agent-workflow/hooks/guard-default-branch.py"
 
     def tearDown(self) -> None:
         self.repo.close()
@@ -571,7 +603,7 @@ class GuardTests(unittest.TestCase):
 
     def test_exempt_directories_and_outside_files_pass(self) -> None:
         run("git", "commit", "-q", "--allow-empty", "-m", "init", cwd=self.p)
-        cfg = self.p / ".claude/workflow.json"
+        cfg = self.p / ".agent-workflow/config.json"
         cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "branch_guard_exempt": ["scratch"]}))
         self.assertEqual(self.edit("scratch/notes.md"), 0)
         payload = json.dumps({"tool_input": {"file_path": "/tmp/elsewhere.txt"}})
@@ -625,7 +657,7 @@ class WorkspaceGuardTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.ws = Path(tempfile.mkdtemp())
-        self.guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        self.guard = PLUGIN / "kit/files/.agent-workflow/hooks/guard-default-branch.py"
         self.app_a = self.kit_repo("app-a", "master")
         self.app_b = self.kit_repo("app-b", "main")
         self.notes = self.ws / "notes-repo"  # a repository without the kit, used on main by design
@@ -669,13 +701,13 @@ class WorkspaceGuardTests(unittest.TestCase):
         self.assertEqual(self.bash("git -C app-b push origin main"), 2)
         self.assertEqual(self.edit(self.notes / "a.md"), 0)
         self.assertEqual(self.bash("git -C notes-repo commit -m x"), 0)
-        cfg = self.app_a / ".claude/workflow.json"
+        cfg = self.app_a / ".agent-workflow/config.json"
         cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "branch_guard_exempt": ["scratch"]}))
         self.assertEqual(self.edit(self.app_a / "scratch/n.md"), 0)
 
     def test_a_repo_that_excluded_the_guard_stays_opted_out(self) -> None:
         run(sys.executable, str(PLUGIN / "bin/workflow-kit"), "exclude",
-            ".claude/hooks/guard-default-branch.py", "--target", str(self.app_b))
+            ".agent-workflow/hooks/guard-default-branch.py", "--target", str(self.app_b))
         self.assertEqual(self.edit(self.app_b / "a.py"), 0)
 
     def test_a_kit_repo_that_does_not_wire_the_guard_passes(self) -> None:
@@ -775,7 +807,7 @@ class GcTests(unittest.TestCase):
         self.repo = Repo()
         self.repo.kit("init", "--level", "light")
         self.p = self.repo.path
-        self.gc = self.p / ".claude/workflow/gc.py"
+        self.gc = self.p / ".agent-workflow/gc.py"
         g = lambda *a, **kw: run("git", *a, cwd=self.p, **kw)  # noqa: E731
         (self.p / "a.txt").write_text("a\n")
         g("add", "-A")
@@ -974,12 +1006,16 @@ class BothLayoutsTests(unittest.TestCase):
         self.repo = Repo()
         self.repo.kit("init", "--level", "light")
         self.p = self.repo.path
+        make_old_layout(self.p)
         run("git", "add", "-A", cwd=self.p)
         run("git", "commit", "-qm", "init", cwd=self.p)
         self.guard = self.p / ".claude/hooks/guard-default-branch.py"
 
     def tearDown(self) -> None:
         self.repo.close()
+
+    def old_check(self) -> subprocess.CompletedProcess:
+        return run(sys.executable, str(self.p / ".claude/workflow/check.py"), "--root", str(self.p))
 
     def move_config_and_lock(self) -> None:
         new = self.p / ".agent-workflow"
@@ -1023,7 +1059,7 @@ class BothLayoutsTests(unittest.TestCase):
         self.assertEqual(self.edit(moved, "src/a.py"), 0)
 
     def test_the_workspace_guard_recognises_either_lock_and_either_exclusion_key(self) -> None:
-        kit_guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        kit_guard = PLUGIN / "kit/files/.agent-workflow/hooks/guard-default-branch.py"
         self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2)
         self.move_config_and_lock()
         self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2)
@@ -1036,9 +1072,9 @@ class BothLayoutsTests(unittest.TestCase):
 
     def test_the_check_reads_budgets_from_the_new_config(self) -> None:
         self.move_config_and_lock()
-        self.assertEqual(self.repo.check().returncode, 0)
+        self.assertEqual(self.old_check().returncode, 0)
         self.set_config(claude_md_max_bytes=10)
-        out = self.repo.check()
+        out = self.old_check()
         self.assertEqual(out.returncode, 1)
         self.assertIn("over the 10 budget", out.stdout)
 
@@ -1076,7 +1112,7 @@ class BothLayoutsTests(unittest.TestCase):
         (self.p / ".claude/workflow.json").write_text(json.dumps({**base, **old}))
 
     def test_the_new_lock_wins_and_an_unrelated_exclusion_still_guards(self) -> None:
-        kit_guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        kit_guard = PLUGIN / "kit/files/.agent-workflow/hooks/guard-default-branch.py"
         (self.p / ".agent-workflow").mkdir()
         lock = json.loads((self.p / ".claude/workflow.lock.json").read_text())
         (self.p / ".agent-workflow/lock.json").write_text(
@@ -1087,7 +1123,7 @@ class BothLayoutsTests(unittest.TestCase):
         self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 0)  # the new lock wins
 
     def test_a_broken_new_file_never_hides_a_good_old_one(self) -> None:
-        kit_guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        kit_guard = PLUGIN / "kit/files/.agent-workflow/hooks/guard-default-branch.py"
         (self.p / ".agent-workflow").mkdir()
         for broken in ("", "<<<<<<< HEAD\n{}\n=======\n", "[]"):
             (self.p / ".agent-workflow/lock.json").write_text(broken)
@@ -1104,7 +1140,7 @@ class BothLayoutsTests(unittest.TestCase):
 
     def test_the_new_config_wins_for_the_check_the_opt_outs_and_the_stop_checks(self) -> None:
         self.both_configs({"claude_md_max_bytes": 10}, {})
-        self.assertEqual(self.repo.check().returncode, 1)
+        self.assertEqual(self.old_check().returncode, 1)
         self.both_configs({"permissions_deny_opt_out": ["Read(**/.env)"]}, {})
         settings_path = self.p / ".claude/settings.json"
         settings = json.loads(settings_path.read_text())
@@ -1113,8 +1149,8 @@ class BothLayoutsTests(unittest.TestCase):
         self.repo.kit("sync", "--apply")
         self.assertNotIn("Read(**/.env)", json.loads(settings_path.read_text())["permissions"]["deny"])
         import importlib.util
-        spec = importlib.util.spec_from_file_location(
-            "stop_checks_both", self.p / ".claude/hooks/stop-checks.py")
+        spec = importlib.util.spec_from_file_location(  # the sync above moved the repository
+            "stop_checks_both", self.p / ".agent-workflow/hooks/stop-checks.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         mod.CHECKOUT = str(self.p)
@@ -1129,12 +1165,11 @@ class BothLayoutsTests(unittest.TestCase):
         self.assertEqual(out.returncode, 3)
         self.assertIn("new check", out.stdout)
 
-    def test_init_refuses_a_repository_in_the_new_layout(self) -> None:
-        self.move_config_and_lock()
+    def test_init_refuses_a_repository_in_the_old_layout_even_with_force(self) -> None:
         out = self.repo.kit("init", "--level", "light", "--force")
         self.assertEqual(out.returncode, 1)
-        self.assertIn(".agent-workflow/lock.json", out.stdout)
-        self.assertFalse((self.p / ".claude/workflow.lock.json").exists())
+        self.assertIn(".claude/workflow.lock.json", out.stdout)
+        self.assertFalse((self.p / ".agent-workflow").exists())
 
     def test_sync_fails_while_the_installed_workspace_guard_is_out_of_date(self) -> None:
         home = Path(tempfile.mkdtemp())
@@ -1188,11 +1223,537 @@ class BothLayoutsTests(unittest.TestCase):
         self.assertIn("is not a JSON object", self.repo.kit("status").stderr)
 
 
+class MoveTests(unittest.TestCase):
+    """The first `sync --apply` moves a repository from the old layout (.claude/) to .agent-workflow/
+    (docs/plans/2026-12-10-agent-workflow.md, T5)."""
+
+    GUARD_SHA_AT_PULL_REQUEST_2 = "c43ee135f6dd9633ec610576bc0b21b2f4971816e2d74bd3cde91a2d2605a400"
+    STUBS = (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py",
+             ".claude/workflow/check.py")
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.repo.kit("init", "--level", "light")
+        self.p = self.repo.path
+        make_old_layout(self.p)
+        self.commit("old layout")
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def commit(self, message: str) -> None:
+        run("git", "add", "-A", cwd=self.p)
+        run("git", "commit", "-qm", message, cwd=self.p)
+
+    def settings(self) -> dict:
+        return json.loads((self.p / ".claude/settings.json").read_text())
+
+    def commands(self) -> list:
+        hooks = self.settings().get("hooks", {})
+        return [h["command"] for groups in hooks.values() for g in groups for h in g.get("hooks", [])]
+
+    def lock(self) -> dict:
+        return json.loads((self.p / ".agent-workflow/lock.json").read_text())
+
+    def guard_on_main(self, script: Path) -> int:
+        payload = {"cwd": str(self.p), "tool_name": "Edit",
+                   "tool_input": {"file_path": str(self.p / "README.md")}}
+        return run(sys.executable, str(script), stdin=json.dumps(payload)).returncode
+
+    def test_a_clean_repository_moves_and_a_second_sync_changes_nothing(self) -> None:
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        p = self.p
+        self.assertFalse((p / ".claude/workflow.lock.json").exists())
+        self.assertFalse((p / ".claude/workflow.json").exists())
+        self.assertTrue((p / ".agent-workflow/config.json").exists())
+        for old, new in OLD_TO_NEW.items():
+            self.assertEqual((p / new).read_bytes(), (PLUGIN / "kit/files" / new).read_bytes(), new)
+            if old in self.STUBS:
+                self.assertIn(b"Moved:", (p / old).read_bytes(), old)
+            else:
+                self.assertFalse((p / old).exists(), old)
+        lock = self.lock()
+        self.assertTrue(lock["legacy"])
+        self.assertFalse(any(k in lock["files"] for k in (".claude/workflow/gc.py", ".claude/review-checklists.md")))
+        self.assertTrue(all(stub in lock["files"] for stub in self.STUBS))
+        commands = self.commands()
+        self.assertEqual(len(commands), 3)
+        self.assertTrue(all(".agent-workflow/hooks/" in c for c in commands), commands)
+        self.assertIn("Edit(**/.agent-workflow/**)", self.settings()["permissions"]["ask"])
+        self.assertEqual(self.repo.check().returncode, 0)
+        self.commit("moved")
+        again = self.repo.kit("sync", "--apply")
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertEqual(run("git", "status", "--porcelain", cwd=p).stdout, "")
+
+    def test_a_dry_run_shows_the_move_and_writes_nothing(self) -> None:
+        out = self.repo.kit("sync")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("would move .claude/workflow/gc.py -> .agent-workflow/gc.py", out.stdout)
+        self.assertIn("would move .claude/workflow.json -> .agent-workflow/config.json", out.stdout)
+        self.assertNotIn("REVIEW", out.stdout)
+        self.assertEqual(run("git", "status", "--porcelain", cwd=self.p).stdout, "")
+        status = self.repo.kit("status")
+        self.assertIn("layout    old", status.stdout)
+        self.assertNotIn("untracked", status.stdout)
+
+    def test_edits_exclusions_and_opt_outs_survive_the_move(self) -> None:
+        p = self.p
+        guard = p / ".claude/hooks/guard-default-branch.py"
+        guard.write_text(guard.read_text() + "# a local tweak\n")
+        self.repo.kit("exclude", ".claude/hooks/stop-checks.py")
+        (p / ".claude/hooks/stop-checks.py").unlink()
+        settings = self.settings()
+        settings["hooks"]["PreToolUse"] = [g for g in settings["hooks"]["PreToolUse"]
+                                          if "stop-checks.py" not in json.dumps(g)]
+        del settings["hooks"]["Stop"]
+        settings["permissions"]["deny"].remove("Bash(sudo *)")
+        (p / ".claude/settings.json").write_text(json.dumps(settings, indent=2))
+        cfg = json.loads((p / ".claude/workflow.json").read_text())
+        (p / ".claude/workflow.json").write_text(json.dumps({**cfg, "permissions_deny_opt_out": ["Bash(sudo *)"]}))
+        (p / ".github/workflows").mkdir(parents=True)
+        (p / ".github/workflows/ci.yml").write_text("steps:\n  - run: python3 .claude/workflow/check.py\n")
+        (p / "docs/plans").mkdir(parents=True, exist_ok=True)
+        (p / "docs/plans/2026-01-01-history.md").write_text(
+            "# History\n\n- **Status:** Done\n\nRan `.claude/workflow/check.py`.\n")
+        with open(p / "CLAUDE.md", "a") as f:
+            f.write("\nThe guard lives in `.claude/hooks/guard-default-branch.py`.\n")
+        self.commit("the repository's own changes")
+
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 1, out.stdout)
+        # The edited guard is kept, reported and not wired; the kit's copy is at the new path.
+        self.assertIn("# a local tweak", guard.read_text())
+        self.assertIn("REVIEW    .claude/hooks/guard-default-branch.py (changed in both)", out.stdout)
+        self.assertTrue((p / ".agent-workflow/hooks/guard-default-branch.py").exists())
+        self.assertFalse(any(".claude/hooks/" in c for c in self.commands()), self.commands())
+        # The excluded Stop checks stay excluded at both paths and unwired, with no stub.
+        lock = self.lock()
+        for path in (".claude/hooks/stop-checks.py", ".agent-workflow/hooks/stop-checks.py"):
+            self.assertIn(path, lock["excluded"])
+            self.assertFalse((p / path).exists(), path)
+        self.assertFalse(any("stop-checks.py" in c for c in self.commands()))
+        # The opted-out rule stays out.
+        self.assertNotIn("Bash(sudo *)", self.settings()["permissions"]["deny"])
+        # The lines that still name an old path are listed.
+        self.assertIn("OLD PATH  .github/workflows/ci.yml:2:", out.stdout)
+        self.assertIn("OLD PATH  CLAUDE.md:", out.stdout)
+        self.assertNotIn("OLD PATH  .claude/hooks/guard-default-branch.py", out.stdout)
+        self.assertNotIn("OLD PATH  docs/plans/2026-01-01-history.md", out.stdout)  # a record
+
+        # The owner merges the edit into the new copy and deletes the old one.
+        (p / ".agent-workflow/hooks/guard-default-branch.py").write_text(guard.read_text())
+        guard.unlink()
+        self.assertEqual(self.repo.kit("resolve", ".agent-workflow/hooks/guard-default-branch.py").returncode, 0)
+        after = self.repo.kit("sync", "--apply")
+        self.assertEqual(after.returncode, 0, after.stdout)
+        self.assertIn(b"Moved:", guard.read_bytes())  # the stub arrives once the old copy is gone
+        self.assertNotIn("moved", self.lock())
+
+    def test_a_hand_written_hook_command_gets_a_review_and_a_non_zero_exit(self) -> None:
+        settings = self.settings()
+        custom = "python3 .claude/hooks/guard-default-branch.py"
+        for g in settings["hooks"]["PreToolUse"]:
+            for h in g["hooks"]:
+                if "guard-default-branch.py" in h["command"]:
+                    h["command"] = custom
+        (self.p / ".claude/settings.json").write_text(json.dumps(settings, indent=2))
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("REVIEW    .claude/settings.json: the branch guard's hook command was changed here",
+                      out.stdout)
+        self.assertIn(custom, self.commands())
+        # Its old path now holds the stub, so the guard it runs still blocks an edit on main.
+        self.assertEqual(self.guard_on_main(self.p / ".claude/hooks/guard-default-branch.py"), 2)
+
+    def test_the_stubs_pass_on_arguments_input_and_exit_code(self) -> None:
+        self.repo.kit("sync", "--apply")
+        stub_check = [sys.executable, str(self.p / ".claude/workflow/check.py"), "--root", str(self.p)]
+        self.assertEqual(run(*stub_check).returncode, 0)
+        cfg = self.p / ".agent-workflow/config.json"
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "claude_md_max_bytes": 10}))
+        failing = run(*stub_check)
+        self.assertEqual(failing.returncode, 1)
+        self.assertIn("CLAUDE.md", failing.stdout)
+        self.assertEqual(self.guard_on_main(self.p / ".claude/hooks/guard-default-branch.py"), 2)
+        run("git", "switch", "-qc", "feature", cwd=self.p)
+        self.assertEqual(self.guard_on_main(self.p / ".claude/hooks/guard-default-branch.py"), 0)
+        stop = run(sys.executable, str(self.p / ".claude/hooks/stop-checks.py"), "stop",
+                   stdin=json.dumps({"session_id": "s"}))
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        (self.p / ".agent-workflow/check.py").unlink()
+        self.assertNotEqual(run(*stub_check).returncode, 0)  # a missing checker never passes
+
+    def test_an_edited_script_that_cannot_read_the_new_config_blocks_the_move(self) -> None:
+        for script in (".claude/workflow/check.py", ".claude/hooks/stop-checks.py",
+                       ".claude/hooks/guard-default-branch.py"):
+            with self.subTest(script=script):
+                original = (self.p / script).read_bytes()
+                (self.p / script).write_text("import json\njson.load(open('.claude/workflow.json'))\n")
+                for args in (("sync",), ("sync", "--apply")):
+                    out = self.repo.kit(*args)
+                    self.assertEqual(out.returncode, 1, out.stdout)
+                    self.assertIn(f"REVIEW    {script} is edited here", out.stdout)
+                    self.assertIn("Nothing was moved", out.stdout)
+                self.assertTrue((self.p / ".claude/workflow.lock.json").exists())
+                self.assertFalse((self.p / ".agent-workflow").exists())
+                (self.p / script).write_bytes(original)
+
+    def test_an_edited_script_that_reads_the_new_config_moves(self) -> None:
+        check = self.p / ".claude/workflow/check.py"
+        check.write_text(check.read_text() + "# a local tweak\n")
+        out = self.repo.kit("sync", "--apply")
+        self.assertIn("kept      .claude/workflow/check.py (edited here)", out.stdout)
+        self.assertTrue((self.p / ".agent-workflow/lock.json").exists())
+
+    def test_a_repository_made_by_this_kit_gets_no_stubs(self) -> None:
+        fresh = Repo()
+        try:
+            fresh.kit("init", "--level", "light")
+            fresh.kit("sync", "--apply")
+            self.assertNotIn("legacy", json.loads((fresh.path / ".agent-workflow/lock.json").read_text()))
+            for stub in self.STUBS:
+                self.assertFalse((fresh.path / stub).exists(), stub)
+        finally:
+            fresh.close()
+
+    def test_the_guard_is_unchanged_since_pull_request_2(self) -> None:
+        # So the workspace guard installed after pull request 2 still reads as current.
+        data = (PLUGIN / "kit/files/.agent-workflow/hooks/guard-default-branch.py").read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), self.GUARD_SHA_AT_PULL_REQUEST_2)
+
+    def test_when_both_configs_exist_the_new_one_is_kept(self) -> None:
+        (self.p / ".agent-workflow").mkdir()
+        (self.p / ".agent-workflow/config.json").write_text('{"claude_md_max_bytes": 99999}')
+        out = self.repo.kit("sync", "--apply")
+        self.assertIn("both exist", out.stdout)
+        self.assertEqual(json.loads((self.p / ".agent-workflow/config.json").read_text()),
+                         {"claude_md_max_bytes": 99999})
+        self.assertTrue((self.p / ".claude/workflow.json").exists())
+
+    def test_resolve_waits_for_the_move(self) -> None:
+        out = self.repo.kit("resolve", ".agent-workflow/check.py")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("old layout", out.stderr)
+
+    def test_the_stubs_go_together_once_nothing_names_an_old_path(self) -> None:
+        self.repo.kit("sync", "--apply")
+        # One by one they can't be excluded: the workspace guard would read that as an opt-out.
+        refused = self.repo.kit("exclude", ".claude/hooks/guard-default-branch.py")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertNotIn(".claude/hooks/guard-default-branch.py", self.lock()["excluded"])
+        with open(self.p / "CLAUDE.md", "a") as f:
+            f.write("\nRun `python3 .claude/workflow/check.py`.\n")
+        self.assertEqual(self.repo.check().returncode, 0)  # the stubs still answer there
+        blocked = self.repo.kit("drop-stubs")
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn("OLD PATH  CLAUDE.md:", blocked.stdout)
+        self.assertTrue(all((self.p / stub).exists() for stub in self.STUBS))
+        text = (self.p / "CLAUDE.md").read_text()
+        (self.p / "CLAUDE.md").write_text(text.replace(".claude/workflow/check.py", ".agent-workflow/check.py"))
+        out = self.repo.kit("drop-stubs")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertFalse(any((self.p / stub).exists() for stub in self.STUBS))
+        self.assertNotIn("legacy", self.lock())
+        again = self.repo.kit("sync", "--apply")
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertFalse(any((self.p / stub).exists() for stub in self.STUBS))
+        self.assertEqual(len(self.commands()), 3)  # dropping the stubs unwires nothing
+        # From now on the check fails on an old path, which no stub answers any more.
+        (self.p / "CLAUDE.md").write_text(text)
+        out = self.repo.check()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("old paths: CLAUDE.md:", out.stdout)
+
+    def test_a_dry_run_lists_a_hand_changed_hook_command_as_the_apply_will(self) -> None:
+        settings = self.settings()
+        for g in settings["hooks"]["PreToolUse"]:
+            for h in g["hooks"]:
+                if "guard-default-branch.py" in h["command"]:
+                    h["command"] += " --verbose"
+        (self.p / ".claude/settings.json").write_text(json.dumps(settings, indent=2))
+        self.commit("a hand-changed guard command")
+        self.assertIn("OLD PATH  .claude/settings.json:", self.repo.kit("sync").stdout)
+        self.assertIn("OLD PATH  .claude/settings.json:", self.repo.kit("sync", "--apply").stdout)
+
+    def test_an_open_plan_is_listed_and_a_closed_one_is_not(self) -> None:
+        plans = self.p / "docs/plans"
+        plans.mkdir(parents=True, exist_ok=True)
+        (plans / "2026-01-01-open.md").write_text("# Open\n\n- **Status:** Approved\n\nRun `.claude/workflow/check.py`.\n")
+        (plans / "2026-01-02-done.md").write_text("# Done\n\n- **Status:** Done\n\nRan `.claude/workflow/check.py`.\n")
+        (plans / "2026-01-02-done-log.md").write_text("Ran `.claude/workflow/check.py`.\n")
+        self.commit("plans")
+        out = self.repo.kit("sync", "--apply").stdout
+        self.assertIn("OLD PATH  docs/plans/2026-01-01-open.md:", out)
+        self.assertNotIn("2026-01-02-done", out)
+
+    def test_drop_stubs_works_with_the_lock_committed(self) -> None:
+        self.repo.kit("sync", "--apply")
+        text = (self.p / "CLAUDE.md").read_text()
+        for old, new in OLD_TO_NEW.items():
+            text = text.replace(old, new)
+        (self.p / "CLAUDE.md").write_text(text)
+        self.commit("moved, with the lock committed")
+        again = self.repo.kit("sync", "--apply")
+        self.assertNotIn("OLD PATH  .agent-workflow/lock.json", again.stdout)
+        out = self.repo.kit("drop-stubs")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertFalse(any((self.p / stub).exists() for stub in self.STUBS))
+
+    def test_a_move_cut_short_finishes_on_the_next_sync(self) -> None:
+        # Simulate a sync that wrote the new files and the stubs, then stopped before the lock.
+        for old, new in OLD_TO_NEW.items():
+            (self.p / new).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(PLUGIN / "kit/files" / new, self.p / new)
+        for stub in self.STUBS:
+            name = Path(stub).name
+            shutil.copy(PLUGIN / "kit/files/legacy" / name, self.p / stub)
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertNotIn("edited here", out.stdout)
+        self.assertNotIn("moved", self.lock())
+        self.assertTrue(all(stub in self.lock()["files"] for stub in self.STUBS))
+
+    def test_a_dry_run_moving_up_a_level_does_not_seed_the_config_it_moves(self) -> None:
+        out = self.repo.kit("sync", "--level", "full")
+        self.assertIn("would move .claude/workflow.json -> .agent-workflow/config.json", out.stdout)
+        self.assertNotIn("would seed .agent-workflow/config.json", out.stdout)
+        self.assertNotIn("OLD PATH  .claude/settings.json", out.stdout)
+        applied = self.repo.kit("sync", "--apply", "--level", "full")
+        self.assertNotIn("seeded    .agent-workflow/config.json", applied.stdout)
+
+    def test_drop_stubs_refuses_when_git_cannot_list_the_lines(self) -> None:
+        self.repo.kit("sync", "--apply")
+        shutil.move(str(self.p / ".git"), str(self.p / ".git-away"))
+        try:
+            out = self.repo.kit("drop-stubs")
+            self.assertEqual(out.returncode, 1)
+            self.assertTrue(all((self.p / stub).exists() for stub in self.STUBS))
+        finally:
+            shutil.move(str(self.p / ".git-away"), str(self.p / ".git"))
+
+    def test_an_edit_with_bytes_that_are_not_utf8_is_reported_not_a_crash(self) -> None:
+        checklists = self.p / ".claude/review-checklists.md"
+        checklists.write_bytes(checklists.read_bytes() + b"\xff\n")
+        out = self.repo.kit("sync", "--apply")
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertIn("REVIEW    .claude/review-checklists.md (changed in both)", out.stdout)
+
+
+class ToolsTests(unittest.TestCase):
+    """The lock names the repository's tools (docs/plans/2026-12-10-agent-workflow.md, T6)."""
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.p = self.repo.path
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def lock(self) -> dict:
+        return json.loads((self.p / ".agent-workflow/lock.json").read_text())
+
+    def commit(self) -> None:
+        run("git", "add", "-A", cwd=self.p)
+        run("git", "commit", "-qm", "c", cwd=self.p)
+
+    def test_init_records_claude_by_default(self) -> None:
+        self.repo.kit("init", "--level", "light")
+        self.assertEqual(self.lock()["tools"], ["claude"])
+        self.assertIn("tools claude;", self.repo.kit("status").stdout)
+
+    def test_a_lock_without_tools_syncs_to_the_same_files(self) -> None:
+        self.repo.kit("init", "--level", "full")
+        lock = self.lock()
+        del lock["tools"]
+        (self.p / ".agent-workflow/lock.json").write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
+        self.commit()
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(run("git", "status", "--porcelain", cwd=self.p).stdout, "")
+        self.assertIn("tools claude;", self.repo.kit("status").stdout)
+
+    def test_init_for_antigravity_alone_writes_nothing_for_claude_code(self) -> None:
+        out = self.repo.kit("init", "--level", "full", "--tools", "antigravity")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertFalse((self.p / ".claude").exists())
+        self.assertFalse((self.p / "CLAUDE.md").exists())
+        self.assertEqual(self.lock()["tools"], ["antigravity"])
+        self.assertTrue((self.p / ".agent-workflow/hooks/guard-default-branch.py").exists())
+
+    def test_unknown_tools_are_refused(self) -> None:
+        out = self.repo.kit("init", "--level", "light", "--tools", "claude,codex")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertFalse((self.p / ".agent-workflow").exists())
+
+    def test_adding_a_tool_keeps_the_claude_md_and_says_how_to_split_it(self) -> None:
+        self.repo.kit("init", "--level", "light")
+        before = (self.p / "CLAUDE.md").read_bytes()
+        self.commit()
+        out = self.repo.kit("sync", "--apply", "--add-tool", "antigravity")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(self.lock()["tools"], ["claude", "antigravity"])
+        self.assertEqual((self.p / "CLAUDE.md").read_bytes(), before)
+        self.assertIn("split-instructions", out.stdout)
+        changed = run("git", "status", "--porcelain", cwd=self.p).stdout.split("\n")
+        self.assertFalse([line for line in changed if line and "lock.json" not in line
+                          and ".agents/" not in line and "AGENTS.md" not in line], changed)
+
+    def test_a_renderer_the_kit_does_not_know_stops_the_command(self) -> None:
+        own = Repo(own_kit=True)
+        try:
+            manifest_path = own.plugin / "kit/manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["files"].append({"target": "x.md", "render": "nothing-by-this-name",
+                                      "mode": "managed", "levels": ["light"]})
+            manifest_path.write_text(json.dumps(manifest))
+            out = own.kit("init", "--level", "light")
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("unknown renderer", out.stderr)
+        finally:
+            own.close()
+
+
+class InstructionsTests(unittest.TestCase):
+    """One instructions file for every tool, and Antigravity's rules and skills
+    (docs/plans/2026-12-10-agent-workflow.md, T7)."""
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.p = self.repo.path
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def init(self, level: str, tools: str) -> None:
+        out = self.repo.kit("init", "--level", level, "--tools", tools)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def assert_check(self, code: int, needle: str = "") -> subprocess.CompletedProcess:
+        out = self.repo.check()
+        self.assertEqual(out.returncode, code, out.stdout)
+        self.assertIn(needle, out.stdout)
+        return out
+
+    def test_a_clean_repository_passes_for_each_set_of_tools(self) -> None:
+        for level in ("light", "full"):
+            for tools in ("claude", "antigravity", "claude,antigravity"):
+                with self.subTest(level=level, tools=tools):
+                    self.repo.close()
+                    self.repo = Repo()
+                    self.p = self.repo.path
+                    self.init(level, tools)
+                    self.assert_check(0)
+                    self.assertEqual((self.p / "AGENTS.md").exists(), "antigravity" in tools)
+                    self.assertEqual((self.p / "CLAUDE.md").exists(), "claude" in tools)
+                    self.assertEqual((self.p / ".agents").exists(), "antigravity" in tools)
+                    self.assertEqual((self.p / ".claude").exists(), "claude" in tools)
+
+    def test_with_both_tools_claude_md_imports_agents_md(self) -> None:
+        self.init("full", "claude,antigravity")
+        self.assertTrue((self.p / "CLAUDE.md").read_text().startswith("@AGENTS.md\n"))
+        rule = (self.p / ".agents/rules/unattended-agent-prs.md").read_text()
+        self.assertTrue(rule.startswith("---\ntrigger: always_on\n---\n"))
+        self.assertEqual(rule.split("---\n", 2)[2].lstrip("\n"),
+                         (self.p / ".claude/rules/unattended-agent-prs.md").read_text())
+        self.assertIn("@[decisions index](../../docs/decisions.md)",
+                      (self.p / ".agents/rules/workflow-decisions.md").read_text())
+        for skill in ("checkpoint", "handoff", "gc", "parallel-work"):
+            self.assertEqual((self.p / f".agents/skills/{skill}/SKILL.md").read_bytes(),
+                             (self.p / f".claude/skills/{skill}/SKILL.md").read_bytes())
+
+    def test_split_instructions_moves_the_text_and_lists_claude_lines(self) -> None:
+        self.init("full", "claude")
+        original = (self.p / "CLAUDE.md").read_text()
+        out = self.repo.kit("sync", "--apply", "--add-tool", "antigravity")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assert_check(1, "first line must be `@AGENTS.md`")
+        dry = self.repo.kit("split-instructions")
+        self.assertIn("would move CLAUDE.md -> AGENTS.md", dry.stdout)
+        self.assertFalse((self.p / "AGENTS.md").exists())
+        out = self.repo.kit("split-instructions", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual((self.p / "AGENTS.md").read_text(), original)
+        self.assertTrue((self.p / "CLAUDE.md").read_text().startswith("@AGENTS.md\n"))
+        self.assertIn("AGENTS.md:", out.stdout)
+        self.assertIn("Opus", out.stdout)
+        self.assert_check(0)
+
+    def test_split_instructions_refuses_when_agents_md_exists(self) -> None:
+        self.init("light", "claude")
+        (self.p / "AGENTS.md").write_text("# Someone else's\n")
+        before = (self.p / "CLAUDE.md").read_bytes()
+        out = self.repo.kit("split-instructions", "--apply")
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual((self.p / "CLAUDE.md").read_bytes(), before)
+        self.assertEqual((self.p / "AGENTS.md").read_text(), "# Someone else's\n")
+
+    def test_a_claude_only_repository_ignores_an_unrelated_agents_md(self) -> None:
+        self.init("light", "claude")
+        (self.p / "AGENTS.md").write_text("# For another tool\n" + "x" * 30000 + "\n")
+        self.assert_check(0)
+
+    def test_a_claude_only_repository_ignores_another_tools_agents_folder(self) -> None:
+        self.init("light", "claude")
+        (self.p / ".agents/skills/deploy").mkdir(parents=True)
+        (self.p / ".agents/skills/deploy/SKILL.md").write_text("no header\n")
+        (self.p / ".agents/rules").mkdir(parents=True)
+        (self.p / ".agents/rules/style.md").write_text("# No header\n")
+        self.assert_check(0)
+
+    def test_adding_a_tool_beside_an_existing_agents_md_says_to_merge_by_hand(self) -> None:
+        self.init("light", "claude")
+        (self.p / "AGENTS.md").write_text("# Already here\n")
+        out = self.repo.kit("sync", "--apply", "--add-tool", "antigravity")
+        self.assertIn("merge CLAUDE.md's text into AGENTS.md by hand", out.stdout)
+        self.assertIn("Until then check.py fails", out.stdout)
+        self.assertEqual((self.p / "AGENTS.md").read_text(), "# Already here\n")
+
+    def test_drifted_skill_copies_fail(self) -> None:
+        self.init("light", "claude,antigravity")
+        with open(self.p / ".agents/skills/handoff/SKILL.md", "a") as f:
+            f.write("\nA local change in one copy only.\n")
+        self.assert_check(1, "handoff: the copies in .claude/skills/ and .agents/skills/ differ")
+
+    def test_a_file_over_antigravitys_cut_after_its_includes_fails(self) -> None:
+        self.init("light", "antigravity")
+        (self.p / "docs/big.md").write_text("x" * 25000 + "\n")
+        with open(self.p / "AGENTS.md", "a") as f:
+            f.write("\n@[big](docs/big.md)\n")
+        self.assert_check(1, "AGENTS.md: ")
+        (self.p / "docs/big.md").write_text("small\n")
+        self.assert_check(0)
+        (self.p / "docs/decisions.md").write_text("x" * 25000 + "\n")
+        self.assert_check(1, ".agents/rules/workflow-decisions.md: ")  # it includes the index
+
+    def test_an_include_of_a_missing_file_fails(self) -> None:
+        self.init("light", "antigravity")
+        with open(self.p / "AGENTS.md", "a") as f:
+            f.write("\n@[gone](docs/gone.md)\n")
+        self.assert_check(1, "includes `docs/gone.md`, which does not exist")
+
+    def test_an_antigravity_rule_needs_a_known_trigger(self) -> None:
+        self.init("light", "antigravity")
+        (self.p / ".agents/rules/mine.md").write_text("# No header\n")
+        self.assert_check(1, ".agents/rules/mine.md: needs a header with `trigger:`")
+        (self.p / ".agents/rules/mine.md").write_text("---\ntrigger: model_decision\n---\n# Mine\n")
+        self.assert_check(0)
+
+    def test_with_both_tools_the_two_files_share_one_budget(self) -> None:
+        self.init("light", "claude,antigravity")
+        cfg = self.p / ".agent-workflow/config.json"
+        size = (self.p / "CLAUDE.md").stat().st_size + (self.p / "AGENTS.md").stat().st_size
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "claude_md_max_bytes": size - 1}))
+        self.assert_check(1, "with AGENTS.md")
+
+
 class KitConsistencyTests(unittest.TestCase):
     def test_manifest_lists_every_kit_file_and_nothing_else(self) -> None:
         kit = PLUGIN / "kit"
         entries = json.loads((kit / "manifest.json").read_text())["files"]
-        listed = {("seeds" if e["mode"] == "seeded" else "files") + "/" + e["source"] for e in entries}
+        listed = {("seeds" if e["mode"] == "seeded" else "files") + "/" + e["source"] for e in entries
+                  if "source" in e}  # a rendered entry has no file of its own
         on_disk = {str(p.relative_to(kit)) for p in kit.rglob("*")
                    if p.is_file() and p.name != "manifest.json" and "__pycache__" not in p.parts}
         self.assertEqual(listed, on_disk)
@@ -1217,9 +1778,11 @@ class KitConsistencyTests(unittest.TestCase):
         entries = json.loads((PLUGIN / "kit/manifest.json").read_text())["files"]
         levels_of = {e["target"]: set(e["levels"]) for e in entries if e["mode"] == "managed"}
         for e in entries:
+            if "source" not in e:
+                continue  # rendered: its sources are checked through the renderer's tests
             folder = "seeds" if e["mode"] == "seeded" else "files"
             text = (PLUGIN / "kit" / folder / e["source"]).read_text()
-            for ref in set(re.findall(r"`(\.claude/[\w./-]+)`", text)) & levels_of.keys():
+            for ref in set(re.findall(r"`(\.(?:claude|agent-workflow)/[\w./-]+)`", text)) & levels_of.keys():
                 missing = set(e["levels"]) - levels_of[ref]
                 self.assertFalse(missing, f"{e['source']} points to {ref}, which is not installed at {missing}")
 
@@ -1234,8 +1797,8 @@ class KitConsistencyTests(unittest.TestCase):
 
     def test_every_skill_installed_at_a_level_is_named_by_its_skeleton(self) -> None:
         entries = json.loads((PLUGIN / "kit/manifest.json").read_text())["files"]
-        for level in ("light", "full"):
-            text = (PLUGIN / f"kit/seeds/CLAUDE.{level}.md").read_text()
+        for level, name in (("light", "CLAUDE"), ("full", "CLAUDE"), ("light", "AGENTS"), ("full", "AGENTS")):
+            text = (PLUGIN / f"kit/seeds/{name}.{level}.md").read_text()
             for e in entries:
                 if level in e["levels"] and "/skills/" in e["target"]:
                     name = Path(e["target"]).parent.name

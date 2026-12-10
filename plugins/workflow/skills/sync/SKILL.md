@@ -17,22 +17,43 @@ description: Update the workflow kit's managed files (agents, skills, branch gua
    that file again it reads `edited here`.
 
 3. Run `workflow-kit sync --apply`. It writes the safe updates and records the new versions in
-   `.claude/workflow.lock.json`. Files edited here stay untouched. It exits non-zero while any file
+   `.agent-workflow/lock.json`. Files edited here stay untouched. It exits non-zero while any file
    still needs review, or while it prints a `WORKSPACE` line.
 
    A `WORKSPACE` line means the owner's workspace guard (in their own hooks folder, outside this
    repository) is out of date. Pass it on to the owner word for word and do nothing else about it:
    only the owner reinstalls that guard, from a merged kit commit.
 
+   **The first sync with this kit moves the repository** from the older layout, where the kit's
+   own files sat in `.claude/` (`.claude/workflow.lock.json`), to `.agent-workflow/`. It moves the
+   lock, the config, the hooks, `check.py`, `gc.py` and the review checklists, and rewires the hooks
+   in `.claude/settings.json`. Things to show the owner:
+   - It moves nothing while an edited copy of the guard, the Stop checks or `check.py` can't read
+     the new config path. Merge the kit's copy into it as the diff shows, then sync again.
+   - An edited file is left at its old path and reported as changed in both: merge the edit into
+     the new file, delete the old one, then `workflow-kit resolve <new path>`.
+   - Small stubs stay at the three old script paths, so a CI job or hook command that still names
+     them keeps working. `OLD PATH` lines list what still names an old path. Fix those in this
+     branch, then run `workflow-kit drop-stubs`, which removes all three. Never `exclude` a stub:
+     the owner's workspace guard reads an excluded guard path as the repository opting out.
+   - A hook command the repository wrote itself gets a `REVIEW` line, and sync exits non-zero until
+     it is fixed by hand.
+
+   **Adding a tool.** `workflow-kit sync --apply --add-tool antigravity` (or `claude`) sets the
+   repository up for a second tool: its own skills, agents and rules, and any missing seeds. It
+   never changes an existing `CLAUDE.md`: when one exists, it says to run
+   `workflow-kit split-instructions --apply`, which moves the text into `AGENTS.md`. Show the
+   owner that step's list of lines that only concern one tool. Removing a tool isn't supported.
+
    A managed file the repository does not want (say, the `executor` agent): delete it and run
    `workflow-kit exclude <path>`, or sync will restore it. An `orphan` is a file the kit dropped:
    delete it if unused, then `exclude` it.
 
-4. Run `python3 .claude/workflow/check.py`. A **new skill** from the kit fails it until
+4. Run `python3 .agent-workflow/check.py`. A **new skill** from the kit fails it until
    `CLAUDE.md` names it (an unnamed skill is never opened): add the line the kit's `CLAUDE.md`
    skeleton for this level uses for it, and show the owner. Then commit the changed files by
    explicit path (`chore: sync the workflow kit`). Do not push unless the owner asks.
 
-`CLAUDE.md`, the decisions record and `.claude/workflow.json` are the repository's own: sync never
-changes them. If the kit's skeletons gained a rule worth having, propose it to the owner as a
-`CLAUDE.md` edit.
+`CLAUDE.md`, the decisions record and `.agent-workflow/config.json` are the repository's own: sync
+never changes them, except that the move carries the config across unchanged. If the kit's skeletons
+gained a rule worth having, propose it to the owner as a `CLAUDE.md` edit.
