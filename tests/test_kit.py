@@ -1462,11 +1462,86 @@ class MoveTests(unittest.TestCase):
         self.assertIn("old paths: CLAUDE.md:", out.stdout)
 
 
+class ToolsTests(unittest.TestCase):
+    """The lock names the repository's tools (docs/plans/2026-12-10-agent-workflow.md, T6)."""
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.p = self.repo.path
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def lock(self) -> dict:
+        return json.loads((self.p / ".agent-workflow/lock.json").read_text())
+
+    def commit(self) -> None:
+        run("git", "add", "-A", cwd=self.p)
+        run("git", "commit", "-qm", "c", cwd=self.p)
+
+    def test_init_records_claude_by_default(self) -> None:
+        self.repo.kit("init", "--level", "light")
+        self.assertEqual(self.lock()["tools"], ["claude"])
+        self.assertIn("tools claude;", self.repo.kit("status").stdout)
+
+    def test_a_lock_without_tools_syncs_to_the_same_files(self) -> None:
+        self.repo.kit("init", "--level", "full")
+        lock = self.lock()
+        del lock["tools"]
+        (self.p / ".agent-workflow/lock.json").write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
+        self.commit()
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(run("git", "status", "--porcelain", cwd=self.p).stdout, "")
+        self.assertIn("tools claude;", self.repo.kit("status").stdout)
+
+    def test_init_for_antigravity_alone_writes_nothing_for_claude_code(self) -> None:
+        out = self.repo.kit("init", "--level", "full", "--tools", "antigravity")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertFalse((self.p / ".claude").exists())
+        self.assertFalse((self.p / "CLAUDE.md").exists())
+        self.assertEqual(self.lock()["tools"], ["antigravity"])
+        self.assertTrue((self.p / ".agent-workflow/hooks/guard-default-branch.py").exists())
+
+    def test_unknown_tools_are_refused(self) -> None:
+        out = self.repo.kit("init", "--level", "light", "--tools", "claude,codex")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertFalse((self.p / ".agent-workflow").exists())
+
+    def test_adding_a_tool_keeps_the_claude_md_and_says_how_to_split_it(self) -> None:
+        self.repo.kit("init", "--level", "light")
+        before = (self.p / "CLAUDE.md").read_bytes()
+        self.commit()
+        out = self.repo.kit("sync", "--apply", "--add-tool", "antigravity")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual(self.lock()["tools"], ["claude", "antigravity"])
+        self.assertEqual((self.p / "CLAUDE.md").read_bytes(), before)
+        self.assertIn("split-instructions", out.stdout)
+        changed = run("git", "status", "--porcelain", cwd=self.p).stdout.split("\n")
+        self.assertFalse([line for line in changed if line and "lock.json" not in line
+                          and ".agents/" not in line and "AGENTS.md" not in line], changed)
+
+    def test_a_renderer_the_kit_does_not_know_stops_the_command(self) -> None:
+        own = Repo(own_kit=True)
+        try:
+            manifest_path = own.plugin / "kit/manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["files"].append({"target": "x.md", "render": "nothing-by-this-name",
+                                      "mode": "managed", "levels": ["light"]})
+            manifest_path.write_text(json.dumps(manifest))
+            out = own.kit("init", "--level", "light")
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("unknown renderer", out.stderr)
+        finally:
+            own.close()
+
+
 class KitConsistencyTests(unittest.TestCase):
     def test_manifest_lists_every_kit_file_and_nothing_else(self) -> None:
         kit = PLUGIN / "kit"
         entries = json.loads((kit / "manifest.json").read_text())["files"]
-        listed = {("seeds" if e["mode"] == "seeded" else "files") + "/" + e["source"] for e in entries}
+        listed = {("seeds" if e["mode"] == "seeded" else "files") + "/" + e["source"] for e in entries
+                  if "source" in e}  # a rendered entry has no file of its own
         on_disk = {str(p.relative_to(kit)) for p in kit.rglob("*")
                    if p.is_file() and p.name != "manifest.json" and "__pycache__" not in p.parts}
         self.assertEqual(listed, on_disk)
@@ -1491,6 +1566,8 @@ class KitConsistencyTests(unittest.TestCase):
         entries = json.loads((PLUGIN / "kit/manifest.json").read_text())["files"]
         levels_of = {e["target"]: set(e["levels"]) for e in entries if e["mode"] == "managed"}
         for e in entries:
+            if "source" not in e:
+                continue  # rendered: its sources are checked through the renderer's tests
             folder = "seeds" if e["mode"] == "seeded" else "files"
             text = (PLUGIN / "kit" / folder / e["source"]).read_text()
             for ref in set(re.findall(r"`(\.(?:claude|agent-workflow)/[\w./-]+)`", text)) & levels_of.keys():

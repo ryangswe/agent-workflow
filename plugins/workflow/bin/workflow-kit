@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Copy the workflow kit into a repository, report on it, and keep it up to date.
 
-    workflow-kit init    --target DIR --level light|full [--force]
+    workflow-kit init    --target DIR --level light|full [--tools claude,antigravity] [--force]
     workflow-kit status  --target DIR
-    workflow-kit sync    --target DIR [--apply] [--level full] [--hooks-dir DIR]
+    workflow-kit sync    --target DIR [--apply] [--level full] [--add-tool TOOL] [--hooks-dir DIR]
     workflow-kit resolve --target DIR PATH...
     workflow-kit exclude --target DIR PATH...
     workflow-kit drop-stubs --target DIR
@@ -154,14 +154,45 @@ def kit_version() -> str:
         return "unknown"
 
 
-def entries_for(level: str, legacy: bool = False) -> list[dict]:
-    """The manifest's entries at this level. The stubs at the old layout's script paths (`legacy`)
-    belong only in repositories that were moved from the old layout."""
-    return [e for e in manifest() if level in e["levels"] and (legacy or not e.get("legacy"))]
+# The tools a repository can name in its lock's "tools". A lock without the field means Claude Code
+# alone, which is all that earlier kits wrote for.
+TOOLS = ("claude", "antigravity")
+# Which instruction-file seeds a set of tools gets (a seed entry's "variant").
+VARIANTS = {("claude",): "claude-only", ("claude", "antigravity"): "shared",
+            ("antigravity",): "antigravity-only"}
+INSTRUCTION_SEEDS = ("CLAUDE.md", "AGENTS.md")
+
+
+def lock_tools(lock: dict) -> tuple[str, ...]:
+    named = lock.get("tools") or ["claude"]
+    return tuple(t for t in TOOLS if t in named) or ("claude",)
+
+
+def parse_tools(text: str) -> tuple[str, ...]:
+    named = {t.strip() for t in text.split(",") if t.strip()}
+    unknown = named - set(TOOLS)
+    if unknown or not named:
+        sys.exit(f"--tools takes a comma-separated list of {', '.join(TOOLS)}; got {text!r}")
+    return tuple(t for t in TOOLS if t in named)
+
+
+def entries_for(level: str, legacy: bool = False, tools: tuple[str, ...] = ("claude",)) -> list[dict]:
+    """The manifest's entries for this level and these tools.
+
+    - `legacy`: the stubs at the old layout's script paths belong only in repositories that were
+      moved from the old layout.
+    - `tools`: an entry that names tools is for those tools only; one that names none is for all.
+    - `variant`: a seed with a variant is written only for the tools that variant is for.
+    """
+    variant = VARIANTS[tools]
+    return [e for e in manifest()
+            if level in e["levels"] and (legacy or not e.get("legacy"))
+            and (not e.get("tools") or set(e["tools"]) & set(tools))
+            and e.get("variant", variant) == variant]
 
 
 def wanted(lock: dict) -> list[dict]:
-    return entries_for(lock["level"], bool(lock.get("legacy")))
+    return entries_for(lock["level"], bool(lock.get("legacy")), lock_tools(lock))
 
 
 def source(entry: dict) -> Path:
@@ -170,6 +201,21 @@ def source(entry: dict) -> Path:
 
 def seed_bytes(entry: dict) -> bytes:
     return source(entry).read_bytes().replace(b"{{TODAY}}", date.today().isoformat().encode())
+
+
+# Functions that build a file from the repository's tools, by the name an entry gives as "render".
+RENDERERS: dict = {}
+
+
+def entry_bytes(entry: dict, tools: tuple[str, ...]) -> bytes:
+    """The bytes the kit writes for an entry: rendered, seeded or copied. Every command reads a kit
+    file through this one function."""
+    if "render" in entry:
+        render = RENDERERS.get(entry["render"])
+        if render is None:
+            sys.exit(f"the kit's manifest names an unknown renderer {entry['render']!r} for {entry['target']}")
+        return render(entry, tools)
+    return seed_bytes(entry) if entry["mode"] == "seeded" else source(entry).read_bytes()
 
 
 def read_lock(target: Path) -> dict:
@@ -486,7 +532,7 @@ def write_managed(dest: Path, entry: dict, data: bytes) -> None:
         dest.chmod(0o755)
 
 
-def cmd_init(target: Path, level: str, force: bool) -> int:
+def cmd_init(target: Path, level: str, force: bool, tools: tuple[str, ...] = ("claude",)) -> int:
     if old_layout(target):
         print(f"{target} has {OLD_LOCK}, the old layout; `workflow-kit sync --apply` moves it to "
               f"{LOCK}. init doesn't, even with --force.")
@@ -495,19 +541,19 @@ def cmd_init(target: Path, level: str, force: bool) -> int:
         print(f"{target} already has {LOCK}; use `sync` to update, or --force to re-run init.")
         return 1
     settings = load_settings(target)  # validate before writing anything
-    lock = {"kit": kit_version(), "level": level, "files": {}, "excluded": []}
+    lock = {"kit": kit_version(), "level": level, "files": {}, "excluded": [], "tools": list(tools)}
     conflicts = 0
-    for entry in entries_for(level):
+    for entry in entries_for(level, tools=tools):
         dest = target / entry["target"]
         if entry["mode"] == "seeded":
             if dest.exists():
                 print(f"kept     {entry['target']} (exists; seeded files are the repo's own)")
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(seed_bytes(entry))
+            dest.write_bytes(entry_bytes(entry, tools))
             print(f"seeded   {entry['target']}")
             continue
-        data = source(entry).read_bytes()
+        data = entry_bytes(entry, tools)
         if dest.exists() and sha(dest.read_bytes()) != sha(data) and not force:
             print(f"CONFLICT {entry['target']} exists with other content; left as is. Merge the "
                   "kit's version in by hand (or keep yours), then run "
@@ -517,10 +563,11 @@ def cmd_init(target: Path, level: str, force: bool) -> int:
         write_managed(dest, entry, data)
         lock["files"][entry["target"]] = sha(data)
         print(f"wrote    {entry['target']}")
-    for note in merge_settings(target, settings):
-        print(note)
+    if "claude" in tools:
+        for note in merge_settings(target, settings):
+            print(note)
     write_lock(target, lock, new_layout=True)
-    print(f"wrote    {LOCK} (kit {lock['kit']}, level {level})")
+    print(f"wrote    {LOCK} (kit {lock['kit']}, level {level}, tools {', '.join(tools)})")
     return 1 if conflicts else 0
 
 
@@ -540,7 +587,7 @@ def classify(target: Path, lock: dict, gone=frozenset()) -> list[tuple[str, str,
             continue
         if path in moved:  # an edited copy from before the move still sits here (row below)
             continue
-        kit_hash = sha(source(entry).read_bytes())
+        kit_hash = sha(entry_bytes(entry, lock_tools(lock)))
         dest = target / path
         copied = lock["files"].get(path)
         if not dest.exists() or path in gone:
@@ -568,7 +615,8 @@ def classify(target: Path, lock: dict, gone=frozenset()) -> list[tuple[str, str,
 
 def cmd_status(target: Path) -> int:
     lock = read_lock(target)
-    print(f"level {lock['level']}; last copied from kit {lock['kit']}; kit now {kit_version()}")
+    print(f"level {lock['level']}; tools {', '.join(lock_tools(lock))}; last copied from kit "
+          f"{lock['kit']}; kit now {kit_version()}")
     gone: set[str] = set()
     if old_layout(target):
         print(f"layout    old ({OLD_LOCK}): `workflow-kit sync --apply` moves it to .agent-workflow/")
@@ -601,7 +649,8 @@ def stale_workspace_guard(hooks_dir: Path) -> str:
             "kit commit. Do not reinstall it yourself.")
 
 
-def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | None = None) -> int:
+def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | None = None,
+             add_tool: str | None = None) -> int:
     lock = read_lock(target)
     if level and LEVELS.index(level) < LEVELS.index(lock["level"]):
         sys.exit("sync never removes files: to go down a level, delete them and edit the lock by hand.")
@@ -616,26 +665,36 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
             print(note)
     if upgraded:
         lock["level"] = level
+    adding = bool(add_tool) and add_tool not in lock_tools(lock)
+    if adding:
+        lock["tools"] = [t for t in TOOLS if t in lock_tools(lock) or t == add_tool]
+    tools = lock_tools(lock)
     pending = reviews = 0
-    if upgraded:  # seeded files arrive once, with the level that adds them
-        for entry in entries_for(lock["level"]):
+    if upgraded or adding:  # seeded files arrive once, with the level or the tool that adds them
+        split = adding and (target / "CLAUDE.md").exists()
+        for entry in entries_for(lock["level"], tools=tools):
             dest = target / entry["target"]
             if entry["mode"] != "seeded" or dest.exists():
                 continue
+            if split and entry["target"] in INSTRUCTION_SEEDS:
+                continue  # `split-instructions` makes these from the repository's own CLAUDE.md
             if apply:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(seed_bytes(entry))
+                dest.write_bytes(entry_bytes(entry, tools))
                 print(f"seeded    {entry['target']}")
             else:
                 print(f"would seed {entry['target']}")
                 pending += 1
+        if split and "antigravity" in tools:
+            print("NOTE      Antigravity reads AGENTS.md, and CLAUDE.md is the repository's own: run "
+                  "`workflow-kit split-instructions --apply` to move its text into AGENTS.md")
     moved = lock.get("moved") or {}
     for old in [old for old in moved if not (target / old).exists()]:
         del moved[old]  # merged into the new file and deleted: the stub, if any, comes back below
     for state, path, entry in classify(target, lock, gone):
         dest = target / path
         if state in ("kit updated", "new in kit", "missing"):
-            data = source(entry).read_bytes()
+            data = entry_bytes(entry, tools)
             if apply:
                 write_managed(dest, entry, data)
                 lock["files"][path] = sha(data)
@@ -644,7 +703,7 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
                 print(f"would update {path} ({state})")
                 pending += 1
         elif state in ("both changed", "untracked", "moved, edited"):
-            data = source(entry).read_bytes()
+            data = entry_bytes(entry, tools)
             kit_path = entry["target"]
             if state == "moved, edited":
                 print(f"REVIEW    {path} (changed in both): the kit moved it to {kit_path}, but this "
@@ -668,7 +727,7 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
         if not reviews:
             lock["kit"] = kit_version()
         write_lock(target, lock, new_layout=True)
-        notes = merge_settings(target, settings, excluded=lock["excluded"])
+        notes = merge_settings(target, settings, excluded=lock["excluded"]) if "claude" in tools else []
         for note in notes:
             if upgraded or not note.startswith("kept"):
                 print(note)
@@ -677,7 +736,7 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
                   f"{lock['level']} level adds (see the init skill's \"Moving up to full\").")
     else:
         notes = merge_settings(target, json.loads(json.dumps(settings)), write=False,
-                               excluded=lock["excluded"])
+                               excluded=lock["excluded"]) if "claude" in tools else []
         for note in notes:
             if not note.startswith("kept"):
                 print(note)
@@ -715,7 +774,7 @@ def cmd_resolve(target: Path, paths: list[str]) -> int:
             sys.exit(f"{path} is not a managed file at level {lock['level']}.")
         if not (target / path).exists():
             sys.exit(f"{path} does not exist; run `sync --apply` to restore it, or `exclude` it.")
-        lock["files"][path] = sha(source(managed[path]).read_bytes())
+        lock["files"][path] = sha(entry_bytes(managed[path], lock_tools(lock)))
         print(f"resolved  {path}: future syncs report it as edited here until the kit changes it")
     write_lock(target, lock)
     return 0
@@ -758,7 +817,7 @@ def cmd_drop_stubs(target: Path) -> int:
         recorded = lock["files"].pop(path, None)
         if not dest.exists():
             continue
-        if sha(dest.read_bytes()) in (recorded, sha(source(entry).read_bytes())):
+        if sha(dest.read_bytes()) in (recorded, sha(entry_bytes(entry, lock_tools(lock)))):
             dest.unlink()
             print(f"removed   {path}")
         else:
@@ -882,11 +941,14 @@ def main() -> int:
         if name == "init":
             p.add_argument("--level", choices=LEVELS, required=True)
             p.add_argument("--force", action="store_true")
+            p.add_argument("--tools", default="claude",
+                           help=f"comma-separated: {', '.join(TOOLS)} (default: claude)")
         if name == "sync":
             p.add_argument("--apply", action="store_true")
             p.add_argument("--level", choices=LEVELS, help="move up to this level")
             p.add_argument("--hooks-dir", type=Path, default=USER_HOOKS,
                            help="where the user-level workspace guard is installed, if it is")
+            p.add_argument("--add-tool", choices=TOOLS, help="also set the repository up for this tool")
         if name in ("resolve", "exclude"):
             p.add_argument("paths", nargs="+", metavar="PATH")
     for name in ("install-workspace-guard", "check-workspace-guard"):
@@ -900,11 +962,11 @@ def main() -> int:
         return cmd_check_workspace_guard(args.settings.expanduser(), args.hooks_dir.expanduser())
     target = Path(args.target).resolve()
     if args.cmd == "init":
-        return cmd_init(target, args.level, args.force)
+        return cmd_init(target, args.level, args.force, parse_tools(args.tools))
     if args.cmd == "status":
         return cmd_status(target)
     if args.cmd == "sync":
-        return cmd_sync(target, args.apply, args.level, args.hooks_dir.expanduser())
+        return cmd_sync(target, args.apply, args.level, args.hooks_dir.expanduser(), args.add_tool)
     if args.cmd == "resolve":
         return cmd_resolve(target, args.paths)
     if args.cmd == "exclude":

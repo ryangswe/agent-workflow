@@ -22,13 +22,18 @@ parts that need judgement: choosing the level and filling in `CLAUDE.md`.
    - **full**: adds the `planner`, `architect` and `executor` agents, the `parallel-work` skill,
      plans with their template, and the orchestration rules. For multi-session programmes.
 
+   **Which tools?** Ask which agent tools will work in this repository: Claude Code, Antigravity
+   or both. The default is Claude Code alone. The kit's own files in `.agent-workflow/` are shared;
+   each tool also gets its own instructions, skills and agents.
+
    **Public repository?** Everything this writes gets committed and published. Ask the owner
    whether internal process notes may be public; if not, stop and say so.
 
-3. **Copy the kit:** `workflow-kit init --level <light|full>`. Report any `CONFLICT` line (an
-   existing file the kit would replace) to the owner; do not re-run with `--force` without their say.
-   If the repository already had a `CLAUDE.md`, init kept it: merge the kit's sections into it
-   (the skeletons are in the plugin's `kit/seeds/`), keeping what was there.
+3. **Copy the kit:**
+   `workflow-kit init --level <light|full> --tools <claude|antigravity|claude,antigravity>`. Report
+   any `CONFLICT` line (an existing file the kit would replace) to the owner; do not re-run with
+   `--force` without their say. If the repository already had a `CLAUDE.md`, init kept it: merge the
+   kit's sections into it (the skeletons are in the plugin's `kit/seeds/`), keeping what was there.
 
 4. **Fill in `CLAUDE.md`.** Replace every `<!-- fill: ... -->` from what the repository shows:
    its README, manifest files (package.json, pyproject.toml, Cargo.toml…), CI config and layout.
