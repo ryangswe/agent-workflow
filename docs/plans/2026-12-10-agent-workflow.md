@@ -41,6 +41,10 @@ This plan does not build the following.
 4. The deny baseline applies in Antigravity by default, with the same per-project opt-out as in
    Claude Code (see "The deny baseline in Antigravity").
 5. The owner runs the live check (T11).
+6. No session runs `agy`. The owner wants to stay clear of any use that could break Antigravity's
+   or Gemini's terms, so they do the Antigravity part themselves, in Antigravity with Gemini. T1
+   is therefore the owner's, and the pre-run report is withdrawn. Pull request 4 (T8 to T11) is
+   on hold until the owner says who builds it.
 
 The session that drafted this plan builds it. The Agentic workflow lead may take over the kit's
 maintenance later.
@@ -463,7 +467,7 @@ In Antigravity it works the same way.
 
 ### T1 — Check Antigravity's contract on a real machine
 
-- **Status:** Pending
+- **Status:** Handed to the owner (decision 6): no session runs `agy`
 - **Depends on:** the owner's OK on the pre-run report below
 - **Before any run:** `agy` runs on the owner's machine with their own sign-in, and a run isn't
   confined to its folder. So no session runs `agy` until the owner has read and approved a pre-run
@@ -508,7 +512,7 @@ In Antigravity it works the same way.
 
 ### T2 — Rename the repository to `agent-workflow` (pull request 1)
 
-- **Status:** In progress
+- **Status:** Complete
 - **Depends on:** None
 - **Objective:** Rename the repository after checking that the name is free on GitHub, then update
   what the rename doesn't carry.
@@ -535,7 +539,7 @@ In Antigravity it works the same way.
 
 ### T3 — Make the kit's text tool-neutral
 
-- **Status:** Pending
+- **Status:** In progress
 - **Depends on:** None
 - **Objective:**
   - In the managed skills, agents and checklists, replace "CLAUDE.md" with "the instructions
@@ -554,7 +558,7 @@ In Antigravity it works the same way.
 
 ### T4 — Read both layouts
 
-- **Status:** Pending
+- **Status:** In progress
 - **Depends on:** None
 - **Objective:** Make the branch guard, the Stop checks, `check.py`, `workflow-kit` and the
   workspace guard read the new config and lock paths, with a fallback to the old ones, as §1 says.
@@ -662,7 +666,7 @@ T5 to T7 are pull request 3.
 
 ### T8 — Agent roles and renderers
 
-- **Status:** Pending
+- **Status:** On hold (decision 6)
 - **Depends on:** T1, T6
 - **Objective:** Move the five agents to `kit/roles/`, and write the Claude Code and Antigravity
   renderers.
@@ -674,7 +678,7 @@ T5 to T7 are pull request 3.
 
 ### T9 — Hook adapters and Antigravity's wiring
 
-- **Status:** Pending
+- **Status:** On hold (decision 6)
 - **Depends on:** T1, T5
 - **Objective:**
   - Add `--format` and the Antigravity adapter to both hook scripts.
@@ -708,7 +712,7 @@ T5 to T7 are pull request 3.
 
 ### T11 — Review, documentation and the live check (pull request 4)
 
-- **Status:** Pending
+- **Status:** On hold (decision 6)
 - **Depends on:** T7, T8, T9
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with

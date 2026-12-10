@@ -13,21 +13,24 @@ blocks (exit 2, stderr fed back to Claude) when:
 Every change starts on a feature branch, and only the owner updates the default branch.
 
 Files outside this repo (scratchpad, other checkouts, memory) are never blocked, nor are the
-gitignored scratch directories listed under "branch_guard_exempt" in .claude/workflow.json. Any
-unexpected failure exits 0: a broken guard must degrade to "no guard", never to "no edits".
+gitignored scratch directories listed under "branch_guard_exempt" in the kit's config
+(.agent-workflow/config.json, or .claude/workflow.json in the older layout). Any unexpected failure
+exits 0: a broken guard must degrade to "no guard", never to "no edits".
 
 Workspace mode (`guard-default-branch.py --workspace`): the same rules for any repository that
 carries the kit and wires this guard, found from each call's target rather than from where this
 script lives. `workflow-kit install-workspace-guard` copies the script to the user's hooks folder
 and wires it in the user's settings with that flag, so a session started outside a repository, or
 in one repository while it edits another, is guarded too. A repository qualifies when its main
-checkout has .claude/workflow.lock.json that doesn't exclude this guard and a .claude/settings.json
-that wires it. Every other folder passes, as do bare repositories and submodules.
+checkout has the kit's lock (.agent-workflow/lock.json, or .claude/workflow.lock.json in the older
+layout) that doesn't exclude this guard under either of its paths, and a .claude/settings.json that
+wires it. Every other folder passes, as do bare repositories and submodules.
 
 Known gaps: shell writes (sed -i, cat >>) are not judged, only commits and pushes are, so a shell
 write on main is caught when it is committed. The command parser follows `git -C <dir>` and a
 leading `cd <dir> &&`; anything cleverer (eval, scripts, aliases) passes. This hook is a backstop
-for an agent following CLAUDE.md, not a security boundary: branch protection on the remote is.
+for an agent following its instructions file, not a security boundary: branch protection on the
+remote is.
 """
 
 import json
@@ -60,6 +63,28 @@ def _current_branch(directory: str) -> str:
     return branch
 
 
+# The kit's own files are moving from .claude/ to .agent-workflow/ (docs/plans/2026-12-10-agent-workflow.md
+# in the kit). Until every repository has moved, each is read at its new path first, then its old one.
+LOCK_PATHS = (os.path.join(".agent-workflow", "lock.json"), os.path.join(".claude", "workflow.lock.json"))
+CONFIG_PATHS = (os.path.join(".agent-workflow", "config.json"), os.path.join(".claude", "workflow.json"))
+GUARD_KEYS = (".agent-workflow/hooks/guard-default-branch.py", ".claude/hooks/guard-default-branch.py")
+
+
+def _read_first(repo: str, paths) -> dict:
+    """The JSON object in the first of `paths` (relative to `repo`) that can be read. A file that
+    exists but can't be read as an object (empty, half-written, a merge conflict) is skipped, so a
+    broken new file never hides a good old one. Raises FileNotFoundError when none can be read."""
+    for rel in paths:
+        try:
+            with open(os.path.join(repo, rel)) as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            return data
+    raise FileNotFoundError(paths[0])
+
+
 def _kit_checkout(directory: str):
     """Workspace mode: the top level of the checkout holding `directory`, if its repository carries
     the kit and wires this guard; otherwise None."""
@@ -75,21 +100,21 @@ def _kit_checkout(directory: str):
         return None  # a bare repository or a submodule
     main = os.path.dirname(common)
     try:
-        with open(os.path.join(main, ".claude", "workflow.lock.json")) as f:
-            lock = json.load(f)
+        lock = _read_first(main, LOCK_PATHS)
         with open(os.path.join(main, ".claude", "settings.json")) as f:
             wired = "guard-default-branch.py" in f.read()
     except Exception:
         return None
-    if not wired or ".claude/hooks/guard-default-branch.py" in (lock.get("excluded") or []):
+    excluded = lock.get("excluded") or []
+    if not wired or any(key in excluded for key in GUARD_KEYS):
         return None
     return os.path.realpath(top)
 
 
 def _exempt_dirs(repo: str) -> list:
     try:
-        with open(os.path.join(repo, ".claude", "workflow.json")) as f:
-            return [d.strip("/") for d in json.load(f).get("branch_guard_exempt", []) if d.strip("/")]
+        exempt = _read_first(repo, CONFIG_PATHS).get("branch_guard_exempt", [])
+        return [d.strip("/") for d in exempt if d.strip("/")]
     except Exception:
         return []
 
@@ -118,7 +143,7 @@ def _check_edit(tool_input: dict, repo) -> int:
             return 0
     if not real_file.startswith(repo + os.sep):
         return 0
-    # Gitignored scratch the repo lists in .claude/workflow.json ("branch_guard_exempt"):
+    # Gitignored scratch the repo lists in the kit's config ("branch_guard_exempt"):
     # it can never reach a commit, so the branch says nothing about it.
     for exempt in _exempt_dirs(repo):
         if real_file.startswith(os.path.join(repo, exempt) + os.sep):

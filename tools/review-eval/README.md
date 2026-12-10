@@ -7,7 +7,7 @@ bug's lines. Controls, PRs that nothing later fixed, measure how much a reviewer
 is nothing known to find.
 
 Standard-library Python 3.9+. Runs happen on the machine with the target checkout and the
-reviewers' logins (`claude`, and `codex` for config C).
+reviewers' logins (`claude` for the committed configs).
 
 ## Files
 
@@ -49,7 +49,7 @@ reviewers' logins (`claude`, and `codex` for config C).
   appears anywhere.
   `run` refuses a config until its probe has passed, unless `--skip-probe`. A pass is tied to the
   config, its installed files, this tool's code and the `claude` version, so changing any of them
-  needs a new probe. Only claude configs can be probed; Codex's isolation stays unproven.
+  needs a new probe. Only claude configs can be probed; another tool's isolation stays unproven.
 - **Same reviewer for every config except what the config changes.** The config's `reviewer.md`
   and `review-checklists.md` are written into both commits, so they never appear in the diff under
   review, and the reviewer is passed with `--agents` and `--agent reviewer`, with `--model` and
@@ -100,10 +100,6 @@ python3 review_eval.py report --cases <cases.jsonl> --verdicts <verdicts.jsonl>
 `max_budget_usd` in a config caps each Claude run and `timeout_s` its wall time. When `claude` is
 logged in to a plan rather than an API key, runs count against the plan's limits, and the
 reported cost is what the API would have charged.
-
-`configs/C-codex.json` was written without `codex` installed: check its flags against
-`codex exec --help`, then run `probe` with it. Codex's read-only sandbox may still read files
-outside the snapshot; if the probe fails, Codex results can't be compared.
 
 The kit's reviewer asks for read-only git commands. Here it has none and reads `.review/`
 instead; the brief says so. Every config gets the same brief, so comparisons stay fair.

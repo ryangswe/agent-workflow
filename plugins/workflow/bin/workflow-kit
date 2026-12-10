@@ -3,7 +3,7 @@
 
     workflow-kit init    --target DIR --level light|full [--force]
     workflow-kit status  --target DIR
-    workflow-kit sync    --target DIR [--apply] [--level full]
+    workflow-kit sync    --target DIR [--apply] [--level full] [--hooks-dir DIR]
     workflow-kit resolve --target DIR PATH...
     workflow-kit exclude --target DIR PATH...
     workflow-kit check   --target DIR
@@ -42,6 +42,17 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent / "kit"
 LOCK = ".claude/workflow.lock.json"
+# The kit's own files are moving to .agent-workflow/ (docs/plans/2026-12-10-agent-workflow.md). Until
+# that move ships, the kit writes the old paths, and reads the new path first wherever it reads.
+NEW_LOCK = ".agent-workflow/lock.json"
+CONFIG_PATHS = (".agent-workflow/config.json", ".claude/workflow.json")
+CHECK_PATHS = (".agent-workflow/check.py", ".claude/workflow/check.py")
+
+
+def lock_path(target: Path) -> Path:
+    """The lock this repository has: the new path if it exists, else the old one."""
+    new = target / NEW_LOCK
+    return new if new.exists() else target / LOCK
 SETTINGS = ".claude/settings.json"
 LEVELS = ("light", "full")
 
@@ -119,17 +130,22 @@ def seed_bytes(entry: dict) -> bytes:
 
 
 def read_lock(target: Path) -> dict:
-    path = target / LOCK
+    path = lock_path(target)
     if not path.exists():
         sys.exit(f"{target} has no {LOCK}; run `workflow-kit init` first.")
-    lock = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        lock = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        sys.exit(f"{path} could not be read as JSON ({e}); fix or restore it from git, then retry.")
+    if not isinstance(lock, dict):
+        sys.exit(f"{path} is not a JSON object; fix or restore it from git, then retry.")
     lock.setdefault("excluded", [])
     return lock
 
 
 def write_lock(target: Path, lock: dict) -> None:
     lock["excluded"] = sorted(set(lock.get("excluded", [])))
-    (target / LOCK).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    lock_path(target).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def load_settings(target: Path) -> dict:
@@ -172,11 +188,13 @@ RETIRED_DENY_RULES = {
 
 
 def deny_opt_out(target: Path) -> list:
-    try:
-        cfg = json.loads((target / ".claude" / "workflow.json").read_text(encoding="utf-8"))
-        return list(cfg.get("permissions_deny_opt_out", []))
-    except Exception:
-        return []
+    for rel in CONFIG_PATHS:  # the first config that can be read; a broken new one is skipped
+        try:
+            cfg = json.loads((target / rel).read_text(encoding="utf-8"))
+            return list(cfg.get("permissions_deny_opt_out", []))
+        except Exception:
+            continue
+    return []
 
 
 def _unwire(event_groups: list, commands: set) -> bool:
@@ -304,7 +322,11 @@ def write_managed(dest: Path, entry: dict, data: bytes) -> None:
 
 
 def cmd_init(target: Path, level: str, force: bool) -> int:
-    if (target / LOCK).exists() and not force:
+    if (target / NEW_LOCK).exists():
+        print(f"{target} has {NEW_LOCK}, the newer layout, which this kit version doesn't write; "
+              "use a kit version that does, or `sync` to update.")
+        return 1
+    if lock_path(target).exists() and not force:
         print(f"{target} already has {LOCK}; use `sync` to update, or --force to re-run init.")
         return 1
     settings = load_settings(target)  # validate before writing anything
@@ -380,7 +402,26 @@ def cmd_status(target: Path) -> int:
     return 0
 
 
-def cmd_sync(target: Path, apply: bool, level: str | None) -> int:
+def stale_workspace_guard(hooks_dir: Path) -> str:
+    """A message when the user-level workspace guard is installed but differs from this kit's guard;
+    empty when it is current or not installed. An out-of-date copy may not recognise a repository in
+    the kit's newer layout, and then guards nothing there."""
+    script = hooks_dir / WORKSPACE_GUARD_NAME
+    try:
+        kit_sha = sha((KIT / "files" / GUARD_FILE).read_bytes())
+        if not script.exists() or sha(script.read_bytes()) == kit_sha:
+            return ""
+    except OSError:
+        return ""
+    version = kit_version()
+    if version == "unknown":  # an installed plugin is not a git checkout: name the guard instead
+        version = f"guard sha256 {kit_sha[:12]}"
+    return (f"WORKSPACE {script} differs from the guard in this kit ({version}). This is for the "
+            "owner: they reinstall it with `workflow-kit install-workspace-guard` from a merged "
+            "kit commit. Do not reinstall it yourself.")
+
+
+def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | None = None) -> int:
     lock = read_lock(target)
     if level and LEVELS.index(level) < LEVELS.index(lock["level"]):
         sys.exit("sync never removes files: to go down a level, delete them and edit the lock by hand.")
@@ -447,7 +488,10 @@ def cmd_sync(target: Path, apply: bool, level: str | None) -> int:
             print("dry run: nothing written; re-run with --apply")
     if reviews:
         print(f"{reviews} file(s) need review before the repo is current with the kit.")
-    return 1 if reviews else 0
+    stale = stale_workspace_guard(hooks_dir) if apply and hooks_dir else ""
+    if stale:
+        print(stale)
+    return 1 if reviews or stale else 0
 
 
 def cmd_resolve(target: Path, paths: list[str]) -> int:
@@ -479,7 +523,7 @@ def cmd_exclude(target: Path, paths: list[str]) -> int:
 
 
 def cmd_check(target: Path) -> int:
-    checker = target / ".claude/workflow/check.py"
+    checker = next((target / rel for rel in CHECK_PATHS if (target / rel).exists()), target / CHECK_PATHS[-1])
     if not checker.exists():
         sys.exit(f"{checker} not found; run `workflow-kit init` first.")
     return subprocess.run([sys.executable, str(checker), "--root", str(target)]).returncode
@@ -595,6 +639,8 @@ def main() -> int:
         if name == "sync":
             p.add_argument("--apply", action="store_true")
             p.add_argument("--level", choices=LEVELS, help="move up to this level")
+            p.add_argument("--hooks-dir", type=Path, default=USER_HOOKS,
+                           help="where the user-level workspace guard is installed, if it is")
         if name in ("resolve", "exclude"):
             p.add_argument("paths", nargs="+", metavar="PATH")
     for name in ("install-workspace-guard", "check-workspace-guard"):
@@ -612,7 +658,7 @@ def main() -> int:
     if args.cmd == "status":
         return cmd_status(target)
     if args.cmd == "sync":
-        return cmd_sync(target, args.apply, args.level)
+        return cmd_sync(target, args.apply, args.level, args.hooks_dir.expanduser())
     if args.cmd == "resolve":
         return cmd_resolve(target, args.paths)
     if args.cmd == "exclude":

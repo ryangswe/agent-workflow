@@ -40,6 +40,9 @@ class Repo:
             shutil.copytree(PLUGIN, self.plugin)
 
     def kit(self, *args: str) -> subprocess.CompletedProcess:
+        if args and args[0] == "sync" and "--hooks-dir" not in args:
+            # Never compare against the user's own installed workspace guard.
+            args = (*args, "--hooks-dir", str(self.tmp / "no-user-hooks"))
         return run(sys.executable, str(self.plugin / "bin" / "workflow-kit"), *args,
                    "--target", str(self.path))
 
@@ -961,6 +964,228 @@ class GcTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("only works with --apply", result.stderr)
         self.assertIn("worktrees/clean", run("git", "worktree", "list", cwd=self.p).stdout)
+
+
+class BothLayoutsTests(unittest.TestCase):
+    """Every script reads the new layout (.agent-workflow/) first and the old one (.claude/) second,
+    so a repository works in either during the move (docs/plans/2026-12-10-agent-workflow.md, T4)."""
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.repo.kit("init", "--level", "light")
+        self.p = self.repo.path
+        run("git", "add", "-A", cwd=self.p)
+        run("git", "commit", "-qm", "init", cwd=self.p)
+        self.guard = self.p / ".claude/hooks/guard-default-branch.py"
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def move_config_and_lock(self) -> None:
+        new = self.p / ".agent-workflow"
+        new.mkdir(exist_ok=True)
+        (self.p / ".claude/workflow.json").rename(new / "config.json")
+        (self.p / ".claude/workflow.lock.json").rename(new / "lock.json")
+
+    def config(self) -> Path:
+        new = self.p / ".agent-workflow/config.json"
+        return new if new.exists() else self.p / ".claude/workflow.json"
+
+    def set_config(self, **values) -> None:
+        cfg = self.config()
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), **values}))
+
+    def edit(self, guard: Path, relative: str, workspace: bool = False) -> int:
+        args = [sys.executable, str(guard)] + (["--workspace"] if workspace else [])
+        payload = {"cwd": str(self.p), "tool_name": "Edit",
+                   "tool_input": {"file_path": str(self.p / relative)}}
+        return run(*args, stdin=json.dumps(payload)).returncode
+
+    def test_the_guard_reads_exempt_folders_from_the_new_config(self) -> None:
+        self.move_config_and_lock()
+        self.set_config(branch_guard_exempt=["scratch"])
+        self.assertEqual(self.edit(self.guard, "scratch/n.md"), 0)
+        self.assertEqual(self.edit(self.guard, "src/a.py"), 2)
+
+    def test_the_new_config_wins_when_both_exist(self) -> None:
+        (self.p / ".agent-workflow").mkdir()
+        shutil.copy(self.p / ".claude/workflow.json", self.p / ".agent-workflow/config.json")
+        old = self.p / ".claude/workflow.json"
+        old.write_text(json.dumps({**json.loads(old.read_text()), "branch_guard_exempt": ["scratch"]}))
+        self.assertEqual(self.edit(self.guard, "scratch/n.md"), 2)
+
+    def test_a_guard_at_the_new_path_finds_its_repository(self) -> None:
+        moved = self.p / ".agent-workflow/hooks/guard-default-branch.py"
+        moved.parent.mkdir(parents=True)
+        shutil.copy(self.guard, moved)
+        self.assertEqual(self.edit(moved, "src/a.py"), 2)
+        run("git", "checkout", "-q", "-b", "feature", cwd=self.p)
+        self.assertEqual(self.edit(moved, "src/a.py"), 0)
+
+    def test_the_workspace_guard_recognises_either_lock_and_either_exclusion_key(self) -> None:
+        kit_guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2)
+        self.move_config_and_lock()
+        self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2)
+        for key in (".agent-workflow/hooks/guard-default-branch.py", ".claude/hooks/guard-default-branch.py"):
+            lock_path = self.p / ".agent-workflow/lock.json"
+            lock = json.loads(lock_path.read_text())
+            lock["excluded"] = [key]
+            lock_path.write_text(json.dumps(lock))
+            self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 0, key)
+
+    def test_the_check_reads_budgets_from_the_new_config(self) -> None:
+        self.move_config_and_lock()
+        self.assertEqual(self.repo.check().returncode, 0)
+        self.set_config(claude_md_max_bytes=10)
+        out = self.repo.check()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("over the 10 budget", out.stdout)
+
+    def test_workflow_kit_reads_the_new_lock_and_config(self) -> None:
+        self.move_config_and_lock()
+        self.assertIn("current", self.repo.kit("status").stdout)
+        self.assertFalse((self.p / ".claude/workflow.lock.json").exists())
+        settings_path = self.p / ".claude/settings.json"
+        settings = json.loads(settings_path.read_text())
+        settings["permissions"]["deny"].remove("Read(**/.env)")
+        settings_path.write_text(json.dumps(settings))
+        self.set_config(permissions_deny_opt_out=["Read(**/.env)"])
+        self.repo.kit("sync", "--apply")
+        self.assertNotIn("Read(**/.env)", json.loads(settings_path.read_text())["permissions"]["deny"])
+        self.assertFalse((self.p / ".claude/workflow.lock.json").exists())  # the lock stays where it is
+        self.assertTrue((self.p / ".agent-workflow/lock.json").exists())
+        self.assertEqual(self.repo.kit("check").returncode, 0)
+
+    def test_the_stop_checks_read_the_new_config(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "stop_checks_layout", self.p / ".claude/hooks/stop-checks.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.CHECKOUT = str(self.p)
+        self.assertIsNone(mod.load_checks())
+        self.move_config_and_lock()
+        self.set_config(stop_checks=[{"name": "t", "command": "true", "timeout_seconds": 5}])
+        self.assertEqual([c["name"] for c in mod.load_checks()], ["t"])
+
+    def both_configs(self, new: dict, old: dict) -> None:
+        (self.p / ".agent-workflow").mkdir(exist_ok=True)
+        base = json.loads((self.p / ".claude/workflow.json").read_text())
+        (self.p / ".agent-workflow/config.json").write_text(json.dumps({**base, **new}))
+        (self.p / ".claude/workflow.json").write_text(json.dumps({**base, **old}))
+
+    def test_the_new_lock_wins_and_an_unrelated_exclusion_still_guards(self) -> None:
+        kit_guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        (self.p / ".agent-workflow").mkdir()
+        lock = json.loads((self.p / ".claude/workflow.lock.json").read_text())
+        (self.p / ".agent-workflow/lock.json").write_text(
+            json.dumps({**lock, "excluded": [".claude/agents/reviewer.md"]}))
+        self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2)  # the control
+        (self.p / ".agent-workflow/lock.json").write_text(
+            json.dumps({**lock, "excluded": [".agent-workflow/hooks/guard-default-branch.py"]}))
+        self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 0)  # the new lock wins
+
+    def test_a_broken_new_file_never_hides_a_good_old_one(self) -> None:
+        kit_guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        (self.p / ".agent-workflow").mkdir()
+        for broken in ("", "<<<<<<< HEAD\n{}\n=======\n", "[]"):
+            (self.p / ".agent-workflow/lock.json").write_text(broken)
+            self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2, repr(broken))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "stop_checks_broken", self.p / ".claude/hooks/stop-checks.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.CHECKOUT = str(self.p)
+        self.set_config(stop_checks=[{"name": "old", "command": "true", "timeout_seconds": 5}])
+        (self.p / ".agent-workflow/config.json").write_text("")
+        self.assertEqual([c["name"] for c in mod.load_checks()], ["old"])
+
+    def test_the_new_config_wins_for_the_check_the_opt_outs_and_the_stop_checks(self) -> None:
+        self.both_configs({"claude_md_max_bytes": 10}, {})
+        self.assertEqual(self.repo.check().returncode, 1)
+        self.both_configs({"permissions_deny_opt_out": ["Read(**/.env)"]}, {})
+        settings_path = self.p / ".claude/settings.json"
+        settings = json.loads(settings_path.read_text())
+        settings["permissions"]["deny"].remove("Read(**/.env)")
+        settings_path.write_text(json.dumps(settings))
+        self.repo.kit("sync", "--apply")
+        self.assertNotIn("Read(**/.env)", json.loads(settings_path.read_text())["permissions"]["deny"])
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "stop_checks_both", self.p / ".claude/hooks/stop-checks.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.CHECKOUT = str(self.p)
+        self.both_configs({"stop_checks": [{"name": "new", "command": "true"}]},
+                          {"stop_checks": [{"name": "old", "command": "true"}]})
+        self.assertEqual([c["name"] for c in mod.load_checks()], ["new"])
+
+    def test_the_kit_runs_the_check_at_the_new_path_when_it_exists(self) -> None:
+        (self.p / ".agent-workflow").mkdir()
+        (self.p / ".agent-workflow/check.py").write_text("import sys\nprint('new check')\nsys.exit(3)\n")
+        out = self.repo.kit("check")
+        self.assertEqual(out.returncode, 3)
+        self.assertIn("new check", out.stdout)
+
+    def test_init_refuses_a_repository_in_the_new_layout(self) -> None:
+        self.move_config_and_lock()
+        out = self.repo.kit("init", "--level", "light", "--force")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(".agent-workflow/lock.json", out.stdout)
+        self.assertFalse((self.p / ".claude/workflow.lock.json").exists())
+
+    def test_sync_fails_while_the_installed_workspace_guard_is_out_of_date(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        try:
+            hooks, settings = home / "hooks", home / "settings.json"
+            run(sys.executable, str(PLUGIN / "bin/workflow-kit"), "install-workspace-guard",
+                "--settings", str(settings), "--hooks-dir", str(hooks))
+            sync = lambda: self.repo.kit("sync", "--apply", "--hooks-dir", str(hooks))  # noqa: E731
+            self.assertEqual(sync().returncode, 0)
+            with open(hooks / "guard-kit-repos.py", "a") as f:
+                f.write("\n# an older copy\n")
+            out = sync()
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("WORKSPACE", out.stdout)
+            self.assertIn("install-workspace-guard", out.stdout)
+            self.assertIn("from a merged kit commit", out.stdout)
+            self.assertIn("Do not reinstall it yourself", out.stdout)
+            self.assertEqual(self.repo.kit("sync", "--hooks-dir", str(hooks)).returncode, 0)  # dry run
+            run(sys.executable, str(PLUGIN / "bin/workflow-kit"), "install-workspace-guard",
+                "--settings", str(settings), "--hooks-dir", str(hooks))
+            self.assertEqual(sync().returncode, 0)
+            self.assertEqual(self.repo.kit("sync", "--apply", "--hooks-dir",
+                                           str(home / "none")).returncode, 0)  # not installed
+        finally:
+            shutil.rmtree(home)
+
+    def test_a_kit_outside_git_names_the_guard_by_its_hash(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        try:
+            shutil.copytree(PLUGIN, home / "plugin")
+            hooks = home / "hooks"
+            hooks.mkdir()
+            (hooks / "guard-kit-repos.py").write_text("# an older copy\n")
+            out = run(sys.executable, str(home / "plugin/bin/workflow-kit"), "sync", "--apply",
+                      "--target", str(self.p), "--hooks-dir", str(hooks))
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("(guard sha256 ", out.stdout)
+            self.assertNotIn("unknown", out.stdout)
+        finally:
+            shutil.rmtree(home)
+
+    def test_a_broken_new_lock_stops_sync_with_a_clear_message(self) -> None:
+        self.move_config_and_lock()
+        (self.p / ".agent-workflow/lock.json").write_text("")
+        for command in ("sync", "status"):
+            out = self.repo.kit(command)
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("lock.json could not be read as JSON", out.stderr)
+            self.assertNotIn("Traceback", out.stderr)
+        (self.p / ".agent-workflow/lock.json").write_text("[]")
+        self.assertIn("is not a JSON object", self.repo.kit("status").stderr)
 
 
 class KitConsistencyTests(unittest.TestCase):

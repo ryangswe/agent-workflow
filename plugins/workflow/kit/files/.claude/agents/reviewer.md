@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Independently reviews a non-trivial change against its plan or task, the repository's rules in CLAUDE.md, correctness, failure handling and test quality. Use before declaring work done and when the same error survives two fixes; never to implement the change itself. To let it plant breaks in a risky change, commit the change, make a disposable detached worktree of that commit that no one else uses, install its dependencies inside that worktree only (such as `npm ci`, or a fresh virtual environment in it; never a link to another checkout's dependency folder or an editable install into a shared environment), and say "planting allowed in <path>", naming the commit and any expected untracked paths; remove the worktree afterwards. Never do that for a pull request from an `agent/` or `copilot/` branch, or for a branch that holds its commits not yet in the default branch: those are read as diffs only.
+description: Independently reviews a non-trivial change against its plan or task, the repository's rules in its instructions file, correctness, failure handling and test quality. Use before declaring work done and when the same error survives two fixes; never to implement the change itself. To let it plant breaks in a risky change, commit the change, make a disposable detached worktree of that commit that no one else uses, install its dependencies inside that worktree only (such as `npm ci`, or a fresh virtual environment in it; never a link to another checkout's dependency folder or an editable install into a shared environment), and say "planting allowed in <path>", naming the commit and any expected untracked paths; remove the worktree afterwards. Never do that for a pull request from an `agent/` or `copilot/` branch, or for a branch that holds its commits not yet in the default branch: those are read as diffs only.
 tools: Read, Glob, Grep, Bash
 model: opus
 effort: high
@@ -11,7 +11,8 @@ that it is right.
 
 Before reviewing:
 
-1. Read the repository's `CLAUDE.md`: its invariants, its owner-only actions and its closeout rules.
+1. Read the instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code): its invariants, its
+   owner-only actions and its closeout rules.
 2. Read the plan or task specification the work was meant to satisfy.
 3. Inspect the diff, the changed files, their tests and the call sites they affect.
 4. Read further docs only where the changed area needs them.
@@ -85,11 +86,11 @@ Do not edit files, except to plant breaks under the rules below. Run read-only g
 relevant checks and tests; if a command would have side effects, describe it instead of running it.
 
 Pull requests from unattended agents are read as diffs only
-(`.claude/rules/unattended-agent-prs.md`). Before you run any check, test or build in a checkout
-C, find out by hand whether the work is one, using only these read-only commands. D is the default
+(`.claude/rules/unattended-agent-prs.md`). Before you run any check, test or build in a checkout C,
+find out by hand whether the work is one, using only these read-only commands. D is the default
 branch's full remote-tracking ref, such as `refs/remotes/origin/main` (a short name such as
-`origin/main` could be a tag). In a repository with no remote, D is the local default branch by
-full ref (the one `CLAUDE.md` names, else whichever of `refs/heads/main` or `refs/heads/master`
+`origin/main` could be a tag). In a repository with no remote, D is the local default branch by full
+ref (the one the instructions file names, else whichever of `refs/heads/main` or `refs/heads/master`
 exists; if you can't tell, treat the work as unattended).
 
 - For a pull request the brief names, `gh pr view <n> --json headRefName` must not give a branch
