@@ -43,8 +43,11 @@ This plan does not build the following.
 5. The owner runs the live check (T11).
 6. No session runs `agy`. The owner wants to stay clear of any use that could break Antigravity's
    or Gemini's terms, so they do the Antigravity part themselves, in Antigravity with Gemini. T1
-   is therefore the owner's, and the pre-run report is withdrawn. Pull request 4 (T8 to T11) is
-   on hold until the owner says who builds it.
+   is therefore the owner's, and the pre-run report is withdrawn. The owner then chose that this
+   session writes pull request 4's files from Antigravity's documentation, without running
+   anything, and that the owner tests them in Antigravity. Facts marked **(T1)** are taken from
+   the documentation and checked in the owner's tests (T11). Where the documentation is silent,
+   the files take the safer reading and the README says so.
 
 The session that drafted this plan builds it. The Agentic workflow lead may take over the kit's
 maintenance later.
@@ -467,7 +470,8 @@ In Antigravity it works the same way.
 
 ### T1 — Check Antigravity's contract on a real machine
 
-- **Status:** Handed to the owner (decision 6): no session runs `agy`
+- **Status:** Handed to the owner (decision 6): no session runs `agy`. The owner checks the
+  **(T1)** facts in Antigravity as part of T11
 - **Depends on:** the owner's OK on the pre-run report below
 - **Before any run:** `agy` runs on the owner's machine with their own sign-in, and a run isn't
   confined to its folder. So no session runs `agy` until the owner has read and approved a pre-run
@@ -666,29 +670,30 @@ T5 to T7 are pull request 3.
 
 ### T8 — Agent roles and renderers
 
-- **Status:** On hold (decision 6)
-- **Depends on:** T1, T6
+- **Status:** Pending
+- **Depends on:** T6, and Antigravity's documentation (decision 6)
 - **Objective:** Move the five agents to `kit/roles/`, and write the Claude Code and Antigravity
   renderers.
 - **Success criteria:**
   - The Claude Code output is byte-identical to the agent files after pull request 3.
-  - The Antigravity output uses only tool names that T1 recorded.
+  - The Antigravity output uses only tool names in Antigravity's documentation. The owner's
+    tests in T11 confirm them.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
 
 ### T9 — Hook adapters and Antigravity's wiring
 
-- **Status:** On hold (decision 6)
-- **Depends on:** T1, T5
+- **Status:** Pending
+- **Depends on:** T5, and Antigravity's documentation (decision 6)
 - **Objective:**
   - Add `--format` and the Antigravity adapter to both hook scripts.
   - Write and merge the `agent-workflow` group in `.agents/hooks.json`, with both hooks and their
     timeouts.
-  - Add the deny baseline for Antigravity, hooking the file-read tools T1
-    recorded as well as `run_command`.
+  - Add the deny baseline for Antigravity, hooking the file-read tools Antigravity's documentation
+    names as well as `run_command`.
 - **Success criteria:**
   - The existing Claude Code hook tests pass unchanged.
-  - New tests feed Antigravity's documented and T1-recorded payloads and check that:
+  - New tests feed Antigravity's documented payloads and check that:
     - every answer carries a `decision`;
     - stdout never carries anything else;
     - edits under `.agent-workflow/` get `ask`;
@@ -712,11 +717,15 @@ T5 to T7 are pull request 3.
 
 ### T11 — Review, documentation and the live check (pull request 4)
 
-- **Status:** On hold (decision 6)
+- **Status:** Pending
 - **Depends on:** T7, T8, T9
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with
   `--tools antigravity` and one with `--tools claude,antigravity`.
+  - In the same sessions, the owner checks the facts marked **(T1)**. Where one differs from the
+    documentation, this session fixes the files and the owner tests again.
+  - The owner may skip any check that they judge could break Antigravity's or Gemini's terms. The
+    log records which were skipped.
 - **Success criteria:**
   - The guard refuses each of these:
     - an edit on `main`;
