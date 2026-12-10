@@ -211,8 +211,45 @@ def render_antigravity_always_on_rule(entry: dict, tools: tuple[str, ...]) -> by
     return b"---\ntrigger: always_on\n---\n\n" + source(entry).read_bytes()
 
 
+def read_role(name: str) -> tuple[list[tuple[str, str]], str]:
+    """Read kit/roles/<name>.md: a flat `key: value` header, then the agent's prompt. A line that
+    starts with a space continues the field above it, so a nested Claude Code field is kept as it is.
+    Returns the fields in their order, each value as written, and the prompt."""
+    text = (KIT / "roles" / f"{name}.md").read_text(encoding="utf-8")
+    if not text.startswith("---\n") or "\n---\n" not in text[4:]:
+        sys.exit(f"the kit's role {name} has no header between --- lines")
+    head, body = text[4:].split("\n---\n", 1)
+    fields: list[tuple[str, str]] = []
+    for line in head.split("\n"):
+        if line.startswith(" ") and fields:
+            key, value = fields[-1]
+            fields[-1] = (key, value + "\n" + line)
+        elif ": " in line or line.endswith(":"):
+            key, _, value = line.partition(":")
+            fields.append((key, value[1:] if value.startswith(" ") else value))
+        else:
+            sys.exit(f"the kit's role {name} has a header line it can't read: {line!r}")
+    keys = [k for k, _ in fields]
+    for need in ("name", "description", "tier", "access"):
+        if need not in keys:
+            sys.exit(f"the kit's role {name} has no {need}")
+    return fields, body
+
+
+def render_claude_agent(entry: dict, tools: tuple[str, ...]) -> bytes:
+    """Claude Code's agent file: its name and description, then every `claude.` field in order."""
+    fields, body = read_role(entry["role"])
+    get = dict(fields)
+    lines = [f"name: {get.get('claude.name', get['name'])}", f"description: {get['description']}"]
+    for key, value in fields:
+        if key.startswith("claude.") and key != "claude.name":
+            lines.append(f"{key[len('claude.'):]}:" + (f" {value}" if value and not value.startswith("\n") else value))
+    return ("---\n" + "\n".join(lines) + "\n---\n" + body).encode("utf-8")
+
+
 # Functions that build a file from the repository's tools, by the name an entry gives as "render".
-RENDERERS: dict = {"antigravity-always-on-rule": render_antigravity_always_on_rule}
+RENDERERS: dict = {"antigravity-always-on-rule": render_antigravity_always_on_rule,
+                   "claude-agent": render_claude_agent}
 
 
 def entry_bytes(entry: dict, tools: tuple[str, ...]) -> bytes:

@@ -149,7 +149,6 @@
     },
     {
       "target": ".claude/agents/explore.md",
-      "source": ".claude/agents/explore.md",
       "mode": "managed",
       "levels": [
         "light",
@@ -157,11 +156,12 @@
       ],
       "tools": [
         "claude"
-      ]
+      ],
+      "role": "explore",
+      "render": "claude-agent"
     },
     {
       "target": ".claude/agents/reviewer.md",
-      "source": ".claude/agents/reviewer.md",
       "mode": "managed",
       "levels": [
         "light",
@@ -169,7 +169,9 @@
       ],
       "tools": [
         "claude"
-      ]
+      ],
+      "role": "reviewer",
+      "render": "claude-agent"
     },
     {
       "target": ".claude/rules/unattended-agent-prs.md",
@@ -291,36 +293,39 @@
     },
     {
       "target": ".claude/agents/planner.md",
-      "source": ".claude/agents/planner.md",
       "mode": "managed",
       "levels": [
         "full"
       ],
       "tools": [
         "claude"
-      ]
+      ],
+      "role": "planner",
+      "render": "claude-agent"
     },
     {
       "target": ".claude/agents/architect.md",
-      "source": ".claude/agents/architect.md",
       "mode": "managed",
       "levels": [
         "full"
       ],
       "tools": [
         "claude"
-      ]
+      ],
+      "role": "architect",
+      "render": "claude-agent"
     },
     {
       "target": ".claude/agents/executor.md",
-      "source": ".claude/agents/executor.md",
       "mode": "managed",
       "levels": [
         "full"
       ],
       "tools": [
         "claude"
-      ]
+      ],
+      "role": "executor",
+      "render": "claude-agent"
     },
     {
       "target": ".claude/skills/parallel-work/SKILL.md",
