@@ -34,7 +34,8 @@ description: Update the workflow kit's managed files (agents, skills, branch gua
      the new file, delete the old one, then `workflow-kit resolve <new path>`.
    - Small stubs stay at the three old script paths, so a CI job or hook command that still names
      them keeps working. `OLD PATH` lines list what still names an old path. Fix those in this
-     branch, then `workflow-kit exclude` the stubs and delete them.
+     branch, then run `workflow-kit drop-stubs`, which removes all three. Never `exclude` a stub:
+     the owner's workspace guard reads an excluded guard path as the repository opting out.
    - A hook command the repository wrote itself gets a `REVIEW` line, and sync exits non-zero until
      it is fixed by hand.
 

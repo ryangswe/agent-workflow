@@ -6,6 +6,7 @@
     workflow-kit sync    --target DIR [--apply] [--level full] [--hooks-dir DIR]
     workflow-kit resolve --target DIR PATH...
     workflow-kit exclude --target DIR PATH...
+    workflow-kit drop-stubs --target DIR
     workflow-kit check   --target DIR
     workflow-kit install-workspace-guard [--settings FILE] [--hooks-dir DIR]
     workflow-kit check-workspace-guard   [--settings FILE] [--hooks-dir DIR]
@@ -71,6 +72,10 @@ MOVED = {
 # The old copies that read the config. An edited one stays at its old path after the move, where a
 # CI job or a hook command may still run it, so it must already read the new config path.
 READS_CONFIG = (OLD_GUARD_FILE, OLD_STOP_FILE, ".claude/workflow/check.py")
+# The stubs the move leaves at the old script paths. They are never excluded one by one:
+# `drop-stubs` removes them together. Excluding the guard's old path would also tell the workspace
+# guard, which still knows that path, that the repository has opted out of the guard.
+STUB_PATHS = READS_CONFIG
 # Every path that only the old layout has, for the listing of lines that still name one.
 OLD_PATHS = (OLD_LOCK, OLD_CONFIG, *MOVED)
 
@@ -357,7 +362,7 @@ def _left_wired(groups: list, script: str) -> bool:
 
 def _wire_stop_checks(hooks: dict, excluded: set, notes: list) -> None:
     pre, stop = hooks.setdefault("PreToolUse", []), hooks.setdefault("Stop", [])
-    if {STOP_FILE, OLD_STOP_FILE} & excluded:
+    if STOP_FILE in excluded:
         if _unwire(pre, {BASELINE_COMMAND}) | _unwire(stop, {STOP_COMMAND}):
             notes.append("merged   .claude/settings.json (Stop checks unwired: the repo excluded them)")
         if _left_wired(pre + stop, "stop-checks.py"):
@@ -411,7 +416,7 @@ def merge_settings(target: Path, settings: dict, write: bool = True, excluded=()
                              "current command, from .agent-workflow/hooks/)")
     groups = [g for g in pre
               if any("guard-default-branch.py" in h.get("command", "") for h in g.get("hooks", []))]
-    guard_excluded = bool({GUARD_FILE, OLD_GUARD_FILE} & excluded)
+    guard_excluded = GUARD_FILE in excluded  # the move adds the new path to an old exclusion
     if guard_excluded:
         if _unwire(pre, {GUARD_COMMAND}):
             notes.append("merged   .claude/settings.json (branch guard unwired: the repo excluded it)")
@@ -684,7 +689,8 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
     lines = old_path_lines(target, skip)
     if lines:
         print("NOTE      these tracked lines still name a path from the kit's old layout. Point them at "
-              ".agent-workflow/; until then the stubs keep the three old script paths working:")
+              ".agent-workflow/, then `workflow-kit drop-stubs`; until then the stubs keep the three "
+              "old script paths working:")
         for line in lines[:50]:
             print(f"OLD PATH  {line}")
         if len(lines) > 50:
@@ -718,12 +724,46 @@ def cmd_resolve(target: Path, paths: list[str]) -> int:
 def cmd_exclude(target: Path, paths: list[str]) -> int:
     """Opt the repo out of managed files: sync stops restoring or updating them."""
     lock = read_lock(target)
+    if lock.get("legacy") and set(paths) & set(STUB_PATHS):
+        sys.exit("The stubs at the old script paths go together: fix the lines `sync` lists as OLD "
+                 "PATH, then run `workflow-kit drop-stubs`. Nothing was excluded.")
     for path in paths:
         lock["excluded"].append(path)
         lock["files"].pop(path, None)
         print(f"excluded  {path}: sync will leave it alone (delete it yourself if unwanted)")
         if path in (GUARD_FILE, STOP_FILE, OLD_GUARD_FILE, OLD_STOP_FILE):
             print(f"NOTE      run `workflow-kit sync --apply` to remove the kit's wiring for it from {SETTINGS}")
+    write_lock(target, lock)
+    return 0
+
+
+def cmd_drop_stubs(target: Path) -> int:
+    """Remove the stubs the move left at the old script paths, once nothing names those paths."""
+    if old_layout(target):
+        sys.exit(f"{target} is still in the old layout: run `workflow-kit sync --apply` first.")
+    lock = read_lock(target)
+    if not lock.get("legacy"):
+        print("kept      no stubs to drop: this repository has none")
+        return 0
+    managed = {e["target"] for e in wanted(lock) if e["mode"] == "managed"}
+    lines = old_path_lines(target, managed | set(lock.get("moved") or {}))
+    if lines:
+        for line in lines:
+            print(f"OLD PATH  {line}")
+        print(f"Nothing was dropped: {len(lines)} tracked line(s) still name an old path.")
+        return 1
+    stubs = {e["target"]: e for e in wanted(lock) if e.get("legacy")}
+    for path, entry in stubs.items():
+        dest = target / path
+        recorded = lock["files"].pop(path, None)
+        if not dest.exists():
+            continue
+        if sha(dest.read_bytes()) in (recorded, sha(source(entry).read_bytes())):
+            dest.unlink()
+            print(f"removed   {path}")
+        else:
+            print(f"kept      {path}: edited here, so it is now the repository's own; delete it by hand")
+    lock.pop("legacy")
     write_lock(target, lock)
     return 0
 
@@ -836,7 +876,7 @@ def cmd_check_workspace_guard(settings_path: Path, hooks_dir: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "status", "sync", "resolve", "exclude", "check"):
+    for name in ("init", "status", "sync", "resolve", "exclude", "drop-stubs", "check"):
         p = sub.add_parser(name)
         p.add_argument("--target", default=".", help="repository root (default: .)")
         if name == "init":
@@ -869,6 +909,8 @@ def main() -> int:
         return cmd_resolve(target, args.paths)
     if args.cmd == "exclude":
         return cmd_exclude(target, args.paths)
+    if args.cmd == "drop-stubs":
+        return cmd_drop_stubs(target)
     return cmd_check(target)
 
 

@@ -6,8 +6,7 @@ a CI job, a hand-written hook command or a session that started before the move.
 script with the same arguments, input and working folder, and exits with its exit code.
 If the new script is missing it fails, so a check never passes by accident.
 
-Once nothing calls this path, run
-`workflow-kit exclude .claude/workflow/check.py` and delete this file.
+Once nothing names the old paths, `workflow-kit drop-stubs` removes this stub and the other two.
 """
 
 import os

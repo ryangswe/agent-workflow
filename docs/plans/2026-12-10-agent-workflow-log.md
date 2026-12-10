@@ -64,3 +64,27 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   `check-workspace-guard` then reported "wired, present and current". In a scratch kit repository
   on `main`, the reinstalled guard blocked an edit with the lock and config at either path, and
   allowed one on a feature branch. The copy it replaced let the edit through once they had moved.
+- **T5, the move (pull request 3).** The kit's own files now live in `.agent-workflow/`, and the
+  first `sync --apply` with this kit moves a repository there. `MoveTests` covers each of T5's
+  success criteria.
+  - **How the build differs from the plan's wording.**
+    - "legacy" is one flag on the lock, not a mark on each stub's entry. Each value in `files`
+      stays a plain sha256.
+    - Edited files that the move leaves at their old path are listed under a new optional lock key,
+      `moved`.
+    - The check for an edited script asks whether the copy names `.agent-workflow`, not whether its
+      hash matches pull request 2's. This accepts exactly the copies that can read the new config:
+      pull request 2's version, edits on top of it, and copies merged by hand.
+    - `gc.py` doesn't read the config, so only the guard, the Stop checks and `check.py` are
+      checked.
+  - **Stubs go together, through `drop-stubs`.** Writing the move turned up a hazard. The workspace
+    guard installed after pull request 2 treats an excluded `.claude/hooks/guard-default-branch.py`
+    as the repository opting out of the guard. Excluding the guard's stub would therefore have
+    turned the workspace guard off for that repository. So `exclude` now refuses a stub path, and
+    `workflow-kit drop-stubs` removes all three once no tracked line names an old path. The hook
+    wiring now looks only at the new paths when it decides what is excluded.
+  - **A dry run and an apply on a copy of one real kit repository** (a fresh clone, on a new
+    branch). The dry run exited 0 and changed nothing. `sync --apply` exited 0: it moved five files
+    and the config, wired the hooks at their new paths, added the ask rule, wrote the three stubs,
+    and listed 11 tracked lines that name old paths. The repository's own `check.py` then passed,
+    and a second `sync --apply` exited 0 and changed nothing.

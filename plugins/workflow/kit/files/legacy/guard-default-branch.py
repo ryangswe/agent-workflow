@@ -7,8 +7,7 @@ script with the same arguments, input and working folder, and exits with its exi
 If the new script is missing it exits 0, as the kit's hook commands do, because exit 2 from a hook
 blocks the call.
 
-Once nothing calls this path, run
-`workflow-kit exclude .claude/hooks/guard-default-branch.py` and delete this file.
+Once nothing names the old paths, `workflow-kit drop-stubs` removes this stub and the other two.
 """
 
 import os

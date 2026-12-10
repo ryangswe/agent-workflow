@@ -23,7 +23,7 @@ Checks:
   `Status:` line (a closed plan is not listed; an open one is).
 - "stop_checks" in .agent-workflow/config.json, if present: a non-empty list of checks, each with a
   name, a command and a positive timeout_seconds of at most 60, adding up to no more than 120.
-- Once a repository has no stubs at the old script paths (it excluded them, or never had them),
+- Once a repository has no stubs at the old script paths (it dropped them, or never had them),
   CLAUDE.md, AGENTS.md and the config name no path from the kit's old layout in .claude/.
 """
 
@@ -50,13 +50,10 @@ HEADING = re.compile(r"^## (\d{4}-\d{2}(?:-\d{2})?) — ")
 TERMINAL = re.compile(r"^(Done|Closed|Superseded|Shelved)\b", re.I)
 STOP_CHECKS_CAP_SECONDS = 120  # CAP_SECONDS in .agent-workflow/hooks/stop-checks.py
 STOP_CHECK_MAX_SECONDS = 60    # PER_CHECK_SECONDS there
-# Paths of the kit's old layout (OLD_PATHS in workflow-kit), and the stubs that keep three of them
-# working in a repository moved from it.
+# Paths of the kit's old layout (OLD_PATHS in workflow-kit).
 OLD_PATHS = (".claude/workflow.lock.json", ".claude/workflow.json", ".claude/workflow/check.py",
              ".claude/workflow/gc.py", ".claude/hooks/guard-default-branch.py",
              ".claude/hooks/stop-checks.py", ".claude/review-checklists.md")
-STUBS = (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py",
-         ".claude/workflow/check.py")
 
 
 class Report:
@@ -268,8 +265,7 @@ def check_old_paths(root: Path, cfg_path: Path, r: Report) -> None:
         return  # the old layout, or no kit lock: nothing has moved
     if not isinstance(lock, dict):
         return
-    excluded = set(lock.get("excluded") or [])
-    if lock.get("legacy") and not all(stub in excluded for stub in STUBS):
+    if lock.get("legacy"):
         return  # the stubs still answer at the old paths
     for path in (root / "CLAUDE.md", root / "AGENTS.md", cfg_path):
         if not path.is_file():

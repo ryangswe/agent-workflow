@@ -1432,14 +1432,31 @@ class MoveTests(unittest.TestCase):
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("old layout", out.stderr)
 
-    def test_once_the_stubs_are_excluded_the_check_fails_on_old_paths(self) -> None:
+    def test_the_stubs_go_together_once_nothing_names_an_old_path(self) -> None:
         self.repo.kit("sync", "--apply")
+        # One by one they can't be excluded: the workspace guard would read that as an opt-out.
+        refused = self.repo.kit("exclude", ".claude/hooks/guard-default-branch.py")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertNotIn(".claude/hooks/guard-default-branch.py", self.lock()["excluded"])
         with open(self.p / "CLAUDE.md", "a") as f:
             f.write("\nRun `python3 .claude/workflow/check.py`.\n")
         self.assertEqual(self.repo.check().returncode, 0)  # the stubs still answer there
-        for stub in self.STUBS:
-            self.repo.kit("exclude", stub)
-            (self.p / stub).unlink()
+        blocked = self.repo.kit("drop-stubs")
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn("OLD PATH  CLAUDE.md:", blocked.stdout)
+        self.assertTrue(all((self.p / stub).exists() for stub in self.STUBS))
+        text = (self.p / "CLAUDE.md").read_text()
+        (self.p / "CLAUDE.md").write_text(text.replace(".claude/workflow/check.py", ".agent-workflow/check.py"))
+        out = self.repo.kit("drop-stubs")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertFalse(any((self.p / stub).exists() for stub in self.STUBS))
+        self.assertNotIn("legacy", self.lock())
+        again = self.repo.kit("sync", "--apply")
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertFalse(any((self.p / stub).exists() for stub in self.STUBS))
+        self.assertEqual(len(self.commands()), 3)  # dropping the stubs unwires nothing
+        # From now on the check fails on an old path, which no stub answers any more.
+        (self.p / "CLAUDE.md").write_text(text)
         out = self.repo.check()
         self.assertEqual(out.returncode, 1)
         self.assertIn("old paths: CLAUDE.md:", out.stdout)
