@@ -1,8 +1,13 @@
-# claude-workflow
+# agent-workflow
 
-A repo-committed agentic workflow for Claude Code, extracted from RiftSight: agent roles with
+This repository was called `claude-workflow` until 2026-12-10. GitHub redirects the old name, so
+existing clones and links keep working. If you added the plugin marketplace under the old name, see
+"Install the plugin" below.
+
+A repo-committed agentic workflow for coding agents, extracted from RiftSight: agent roles with
 fixed hand-off formats, review gates, a decisions record and plans, and a check that keeps them
-honest.
+honest. It works with Claude Code today. Support for Google's Antigravity CLI is being added, under
+[docs/plans/2026-12-10-agent-workflow.md](docs/plans/2026-12-10-agent-workflow.md).
 
 The kit's files are **copied into each repository and committed**. That is the point: committed
 `.claude/` files and `CLAUDE.md` load everywhere the repository goes — local sessions, cloud
@@ -145,13 +150,17 @@ restores them.
 In Claude Code:
 
 ```
-/plugin marketplace add ryangswe/claude-workflow
-/plugin install workflow@claude-workflow
+/plugin marketplace add ryangswe/agent-workflow
+/plugin install workflow@agent-workflow
 ```
+
+If you added the marketplace before the rename, it is probably still listed as `claude-workflow`.
+Remove it and add it again under the new name: run `/plugin marketplace remove claude-workflow`, then the two
+commands above.
 
 If the repository is private, git on that machine must already have access (`gh auth login` and
 `gh auth setup-git`, or an SSH key). It is public today: keep anything private out of it. Auto-update is off for your own marketplaces by default:
-turn it on in `/plugin` → Marketplaces, or run `/plugin marketplace update claude-workflow`.
+turn it on in `/plugin` → Marketplaces, or run `/plugin marketplace update agent-workflow`.
 
 Then, in any repository:
 
@@ -163,8 +172,8 @@ Then, in any repository:
 Any Claude session with access to this repository can do the same by hand:
 
 ```
-git clone --depth 1 https://github.com/ryangswe/claude-workflow /tmp/claude-workflow
-python3 /tmp/claude-workflow/plugins/workflow/bin/workflow-kit init --level light --target .
+git clone --depth 1 https://github.com/ryangswe/agent-workflow /tmp/agent-workflow
+python3 /tmp/agent-workflow/plugins/workflow/bin/workflow-kit init --level light --target .
 ```
 
 then follow `plugins/workflow/skills/init/SKILL.md` from step 4 (fill in `CLAUDE.md`, wire the
