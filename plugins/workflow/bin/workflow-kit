@@ -42,6 +42,17 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent / "kit"
 LOCK = ".claude/workflow.lock.json"
+# The kit's own files are moving to .agent-workflow/ (docs/plans/2026-12-10-agent-workflow.md). Until
+# that move ships, the kit writes the old paths, and reads the new path first wherever it reads.
+NEW_LOCK = ".agent-workflow/lock.json"
+CONFIG_PATHS = (".agent-workflow/config.json", ".claude/workflow.json")
+CHECK_PATHS = (".agent-workflow/check.py", ".claude/workflow/check.py")
+
+
+def lock_path(target: Path) -> Path:
+    """The lock this repository has: the new path if it exists, else the old one."""
+    new = target / NEW_LOCK
+    return new if new.exists() else target / LOCK
 SETTINGS = ".claude/settings.json"
 LEVELS = ("light", "full")
 
@@ -119,7 +130,7 @@ def seed_bytes(entry: dict) -> bytes:
 
 
 def read_lock(target: Path) -> dict:
-    path = target / LOCK
+    path = lock_path(target)
     if not path.exists():
         sys.exit(f"{target} has no {LOCK}; run `workflow-kit init` first.")
     lock = json.loads(path.read_text(encoding="utf-8"))
@@ -129,7 +140,7 @@ def read_lock(target: Path) -> dict:
 
 def write_lock(target: Path, lock: dict) -> None:
     lock["excluded"] = sorted(set(lock.get("excluded", [])))
-    (target / LOCK).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    lock_path(target).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def load_settings(target: Path) -> dict:
@@ -173,7 +184,8 @@ RETIRED_DENY_RULES = {
 
 def deny_opt_out(target: Path) -> list:
     try:
-        cfg = json.loads((target / ".claude" / "workflow.json").read_text(encoding="utf-8"))
+        path = next(target / rel for rel in CONFIG_PATHS if (target / rel).exists())
+        cfg = json.loads(path.read_text(encoding="utf-8"))
         return list(cfg.get("permissions_deny_opt_out", []))
     except Exception:
         return []
@@ -304,7 +316,7 @@ def write_managed(dest: Path, entry: dict, data: bytes) -> None:
 
 
 def cmd_init(target: Path, level: str, force: bool) -> int:
-    if (target / LOCK).exists() and not force:
+    if lock_path(target).exists() and not force:
         print(f"{target} already has {LOCK}; use `sync` to update, or --force to re-run init.")
         return 1
     settings = load_settings(target)  # validate before writing anything
@@ -479,7 +491,7 @@ def cmd_exclude(target: Path, paths: list[str]) -> int:
 
 
 def cmd_check(target: Path) -> int:
-    checker = target / ".claude/workflow/check.py"
+    checker = next((target / rel for rel in CHECK_PATHS if (target / rel).exists()), target / CHECK_PATHS[-1])
     if not checker.exists():
         sys.exit(f"{checker} not found; run `workflow-kit init` first.")
     return subprocess.run([sys.executable, str(checker), "--root", str(target)]).returncode

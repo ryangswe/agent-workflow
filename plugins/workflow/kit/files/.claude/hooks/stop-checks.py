@@ -71,10 +71,16 @@ def _home_to_tilde(text):
     return text.replace(home, "~") if home and home != "~" else text
 
 
+# The kit's config is moving from .claude/workflow.json to .agent-workflow/config.json; the new path
+# is read first. Until every repository has moved, the old one is read when the new one is absent.
+CONFIG_PATHS = (os.path.join(".agent-workflow", "config.json"), os.path.join(".claude", "workflow.json"))
+
+
 def load_checks():
     """The configured checks, or None when there are none or the config is unusable."""
     try:
-        with open(os.path.join(CHECKOUT, ".claude", "workflow.json"), encoding="utf-8") as f:
+        path = next(p for p in (os.path.join(CHECKOUT, rel) for rel in CONFIG_PATHS) if os.path.exists(p))
+        with open(path, encoding="utf-8") as f:
             raw = json.load(f).get("stop_checks")
     except Exception:
         return None

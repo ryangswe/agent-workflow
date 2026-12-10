@@ -963,6 +963,110 @@ class GcTests(unittest.TestCase):
         self.assertIn("worktrees/clean", run("git", "worktree", "list", cwd=self.p).stdout)
 
 
+class BothLayoutsTests(unittest.TestCase):
+    """Every script reads the new layout (.agent-workflow/) first and the old one (.claude/) second,
+    so a repository works in either during the move (docs/plans/2026-12-10-agent-workflow.md, T4)."""
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.repo.kit("init", "--level", "light")
+        self.p = self.repo.path
+        run("git", "add", "-A", cwd=self.p)
+        run("git", "commit", "-qm", "init", cwd=self.p)
+        self.guard = self.p / ".claude/hooks/guard-default-branch.py"
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def move_config_and_lock(self) -> None:
+        new = self.p / ".agent-workflow"
+        new.mkdir(exist_ok=True)
+        (self.p / ".claude/workflow.json").rename(new / "config.json")
+        (self.p / ".claude/workflow.lock.json").rename(new / "lock.json")
+
+    def config(self) -> Path:
+        new = self.p / ".agent-workflow/config.json"
+        return new if new.exists() else self.p / ".claude/workflow.json"
+
+    def set_config(self, **values) -> None:
+        cfg = self.config()
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), **values}))
+
+    def edit(self, guard: Path, relative: str, workspace: bool = False) -> int:
+        args = [sys.executable, str(guard)] + (["--workspace"] if workspace else [])
+        payload = {"cwd": str(self.p), "tool_name": "Edit",
+                   "tool_input": {"file_path": str(self.p / relative)}}
+        return run(*args, stdin=json.dumps(payload)).returncode
+
+    def test_the_guard_reads_exempt_folders_from_the_new_config(self) -> None:
+        self.move_config_and_lock()
+        self.set_config(branch_guard_exempt=["scratch"])
+        self.assertEqual(self.edit(self.guard, "scratch/n.md"), 0)
+        self.assertEqual(self.edit(self.guard, "src/a.py"), 2)
+
+    def test_the_new_config_wins_when_both_exist(self) -> None:
+        (self.p / ".agent-workflow").mkdir()
+        shutil.copy(self.p / ".claude/workflow.json", self.p / ".agent-workflow/config.json")
+        old = self.p / ".claude/workflow.json"
+        old.write_text(json.dumps({**json.loads(old.read_text()), "branch_guard_exempt": ["scratch"]}))
+        self.assertEqual(self.edit(self.guard, "scratch/n.md"), 2)
+
+    def test_a_guard_at_the_new_path_finds_its_repository(self) -> None:
+        moved = self.p / ".agent-workflow/hooks/guard-default-branch.py"
+        moved.parent.mkdir(parents=True)
+        shutil.copy(self.guard, moved)
+        self.assertEqual(self.edit(moved, "src/a.py"), 2)
+        run("git", "checkout", "-q", "-b", "feature", cwd=self.p)
+        self.assertEqual(self.edit(moved, "src/a.py"), 0)
+
+    def test_the_workspace_guard_recognises_either_lock_and_either_exclusion_key(self) -> None:
+        kit_guard = PLUGIN / "kit/files/.claude/hooks/guard-default-branch.py"
+        self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2)
+        self.move_config_and_lock()
+        self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 2)
+        for key in (".agent-workflow/hooks/guard-default-branch.py", ".claude/hooks/guard-default-branch.py"):
+            lock_path = self.p / ".agent-workflow/lock.json"
+            lock = json.loads(lock_path.read_text())
+            lock["excluded"] = [key]
+            lock_path.write_text(json.dumps(lock))
+            self.assertEqual(self.edit(kit_guard, "src/a.py", workspace=True), 0, key)
+
+    def test_the_check_reads_budgets_from_the_new_config(self) -> None:
+        self.move_config_and_lock()
+        self.assertEqual(self.repo.check().returncode, 0)
+        self.set_config(claude_md_max_bytes=10)
+        out = self.repo.check()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("over the 10 budget", out.stdout)
+
+    def test_workflow_kit_reads_the_new_lock_and_config(self) -> None:
+        self.move_config_and_lock()
+        self.assertIn("current", self.repo.kit("status").stdout)
+        self.assertFalse((self.p / ".claude/workflow.lock.json").exists())
+        settings_path = self.p / ".claude/settings.json"
+        settings = json.loads(settings_path.read_text())
+        settings["permissions"]["deny"].remove("Read(**/.env)")
+        settings_path.write_text(json.dumps(settings))
+        self.set_config(permissions_deny_opt_out=["Read(**/.env)"])
+        self.repo.kit("sync", "--apply")
+        self.assertNotIn("Read(**/.env)", json.loads(settings_path.read_text())["permissions"]["deny"])
+        self.assertFalse((self.p / ".claude/workflow.lock.json").exists())  # the lock stays where it is
+        self.assertTrue((self.p / ".agent-workflow/lock.json").exists())
+        self.assertEqual(self.repo.kit("check").returncode, 0)
+
+    def test_the_stop_checks_read_the_new_config(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "stop_checks_layout", self.p / ".claude/hooks/stop-checks.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.CHECKOUT = str(self.p)
+        self.assertIsNone(mod.load_checks())
+        self.move_config_and_lock()
+        self.set_config(stop_checks=[{"name": "t", "command": "true", "timeout_seconds": 5}])
+        self.assertEqual([c["name"] for c in mod.load_checks()], ["t"])
+
+
 class KitConsistencyTests(unittest.TestCase):
     def test_manifest_lists_every_kit_file_and_nothing_else(self) -> None:
         kit = PLUGIN / "kit"

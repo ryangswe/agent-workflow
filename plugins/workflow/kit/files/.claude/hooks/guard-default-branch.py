@@ -60,6 +60,24 @@ def _current_branch(directory: str) -> str:
     return branch
 
 
+# The kit's own files are moving from .claude/ to .agent-workflow/ (docs/plans/2026-12-10-agent-workflow.md
+# in the kit). Until every repository has moved, each is read at its new path first, then its old one.
+LOCK_PATHS = (os.path.join(".agent-workflow", "lock.json"), os.path.join(".claude", "workflow.lock.json"))
+CONFIG_PATHS = (os.path.join(".agent-workflow", "config.json"), os.path.join(".claude", "workflow.json"))
+GUARD_KEYS = (".agent-workflow/hooks/guard-default-branch.py", ".claude/hooks/guard-default-branch.py")
+
+
+def _read_first(repo: str, paths) -> dict:
+    """The JSON object in the first of `paths` (relative to `repo`) that exists. Raises when the
+    first that exists can't be read, and FileNotFoundError when none exists."""
+    for rel in paths:
+        path = os.path.join(repo, rel)
+        if os.path.exists(path):
+            with open(path) as f:
+                return json.load(f)
+    raise FileNotFoundError(paths[0])
+
+
 def _kit_checkout(directory: str):
     """Workspace mode: the top level of the checkout holding `directory`, if its repository carries
     the kit and wires this guard; otherwise None."""
@@ -75,21 +93,20 @@ def _kit_checkout(directory: str):
         return None  # a bare repository or a submodule
     main = os.path.dirname(common)
     try:
-        with open(os.path.join(main, ".claude", "workflow.lock.json")) as f:
-            lock = json.load(f)
+        lock = _read_first(main, LOCK_PATHS)
         with open(os.path.join(main, ".claude", "settings.json")) as f:
             wired = "guard-default-branch.py" in f.read()
     except Exception:
         return None
-    if not wired or ".claude/hooks/guard-default-branch.py" in (lock.get("excluded") or []):
+    if not wired or set(GUARD_KEYS) & set(lock.get("excluded") or []):
         return None
     return os.path.realpath(top)
 
 
 def _exempt_dirs(repo: str) -> list:
     try:
-        with open(os.path.join(repo, ".claude", "workflow.json")) as f:
-            return [d.strip("/") for d in json.load(f).get("branch_guard_exempt", []) if d.strip("/")]
+        exempt = _read_first(repo, CONFIG_PATHS).get("branch_guard_exempt", [])
+        return [d.strip("/") for d in exempt if d.strip("/")]
     except Exception:
         return []
 

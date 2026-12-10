@@ -255,7 +255,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
     root = Path(parser.parse_args().root).resolve()
-    cfg_path = root / ".claude/workflow.json"
+    # The config is moving from .claude/workflow.json to .agent-workflow/config.json; new path first.
+    cfg_path = next((p for p in (root / ".agent-workflow/config.json", root / ".claude/workflow.json")
+                     if p.exists()), root / ".claude/workflow.json")
     cfg = {**DEFAULTS, **(json.loads(cfg_path.read_text(encoding="utf-8-sig")) if cfg_path.exists() else {})}
     r = Report()
     check_claude_md(root, cfg, r)
