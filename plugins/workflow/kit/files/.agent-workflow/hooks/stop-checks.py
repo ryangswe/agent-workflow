@@ -297,9 +297,15 @@ def time_left(started):
     return DEADLINE_SECONDS - (time.time() - started) - RESERVE_SECONDS
 
 
+ANTIGRAVITY = False  # set by `--format antigravity`; see _antigravity() below
+
+
 def _notice(lines):
     if lines:
-        print(json.dumps({"systemMessage": "Stop checks: " + " ".join(lines)}))
+        if ANTIGRAVITY:  # its stdout carries the decision alone
+            print("Stop checks: " + " ".join(lines), file=sys.stderr)
+        else:
+            print(json.dumps({"systemMessage": "Stop checks: " + " ".join(lines)}))
 
 
 # --- the two commands --------------------------------------------------------------------------
@@ -456,18 +462,71 @@ def cmd_stop(data, started):
         release_lock(lock_path)
 
 
-def main():
-    started = time.time()
+# Antigravity (`--format antigravity`): the edit tools in its hooks documentation, plus the older
+# names its app may still send. Its hooks answer on stdout with a JSON object that always holds a
+# "decision", and any exit code but 0 is ignored, so this format always exits 0.
+AG_EDIT_TOOLS = {"write_file", "edit_file", "write_to_file", "replace_file_content",
+                 "multi_replace_file_content", "create_file"}
+
+
+def _from_antigravity(data):
+    """Antigravity's payload in the shape the commands above read."""
+    call = data.get("toolCall") or {}
+    args = call.get("args") or {}
+    workspaces = data.get("workspacePaths") or []
+    cwd = data.get("cwd") or (workspaces[0] if workspaces else "") or CHECKOUT
+    path = ""
+    if call.get("name") in AG_EDIT_TOOLS:
+        path = args.get("Path") or args.get("TargetFile") or args.get("AbsolutePath") or ""
+        if path and not os.path.isabs(path):
+            path = os.path.join(cwd, path)
+    return {"session_id": data.get("conversationId"), "tool_input": {"file_path": path},
+            "stop_hook_active": bool(data.get("continuationActive"))}
+
+
+def _antigravity(command, data, started):
+    """Run the command on Antigravity's payload. A hold becomes "continue", with the check's record as
+    the reason Antigravity shows the agent; everything else lets the call or the stop go ahead."""
+    import io
+    held = io.StringIO()
+    real_stderr, sys.stderr = sys.stderr, held
     try:
-        if len(sys.argv) != 2 or sys.argv[1] not in ("baseline", "stop"):
+        code = command(_from_antigravity(data), started)
+    finally:
+        sys.stderr = real_stderr
+    if code == 2 and command is cmd_stop:
+        print(json.dumps({"decision": "continue", "reason": held.getvalue().strip()}))
+    else:
+        if held.getvalue():
+            print(held.getvalue().rstrip(), file=sys.stderr)
+        print(json.dumps({"decision": "allow"}))
+    return 0
+
+
+def main():
+    global ANTIGRAVITY
+    started = time.time()
+    args = sys.argv[1:]
+    ANTIGRAVITY = args[1:] == ["--format", "antigravity"]
+    if ANTIGRAVITY:
+        args = args[:1]
+    try:
+        if len(args) != 1 or args[0] not in ("baseline", "stop"):
             return 0
+        command = cmd_baseline if args[0] == "baseline" else cmd_stop
         if not hasattr(os, "killpg"):
+            if ANTIGRAVITY:
+                print(json.dumps({"decision": "allow"}))
             return 0
         data = json.load(sys.stdin)
         if not isinstance(data, dict):
-            return 0
-        return (cmd_baseline if sys.argv[1] == "baseline" else cmd_stop)(data, started)
+            data = {}
+        if ANTIGRAVITY:
+            return _antigravity(command, data, started)
+        return command(data, started) if data else 0
     except Exception:
+        if ANTIGRAVITY:
+            print(json.dumps({"decision": "allow"}))
         return 0  # fail open
 
 

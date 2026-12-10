@@ -161,6 +161,19 @@
       "render": "claude-agent"
     },
     {
+      "target": ".agents/agents/explore.md",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ],
+      "role": "explore",
+      "render": "antigravity-agent"
+    },
+    {
       "target": ".claude/agents/reviewer.md",
       "mode": "managed",
       "levels": [
@@ -172,6 +185,19 @@
       ],
       "role": "reviewer",
       "render": "claude-agent"
+    },
+    {
+      "target": ".agents/agents/reviewer.md",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ],
+      "role": "reviewer",
+      "render": "antigravity-agent"
     },
     {
       "target": ".claude/rules/unattended-agent-prs.md",
@@ -304,6 +330,18 @@
       "render": "claude-agent"
     },
     {
+      "target": ".agents/agents/planner.md",
+      "mode": "managed",
+      "levels": [
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ],
+      "role": "planner",
+      "render": "antigravity-agent"
+    },
+    {
       "target": ".claude/agents/architect.md",
       "mode": "managed",
       "levels": [
@@ -316,6 +354,18 @@
       "render": "claude-agent"
     },
     {
+      "target": ".agents/agents/architect.md",
+      "mode": "managed",
+      "levels": [
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ],
+      "role": "architect",
+      "render": "antigravity-agent"
+    },
+    {
       "target": ".claude/agents/executor.md",
       "mode": "managed",
       "levels": [
@@ -326,6 +376,18 @@
       ],
       "role": "executor",
       "render": "claude-agent"
+    },
+    {
+      "target": ".agents/agents/executor.md",
+      "mode": "managed",
+      "levels": [
+        "full"
+      ],
+      "tools": [
+        "antigravity"
+      ],
+      "role": "executor",
+      "render": "antigravity-agent"
     },
     {
       "target": ".claude/skills/parallel-work/SKILL.md",

@@ -123,7 +123,11 @@ def _inside(path: str, repo: str) -> bool:
     return path == repo or path.startswith(repo + os.sep)
 
 
+_BLOCKED = []  # the reason for the last block, for answers that carry it on stdout
+
+
 def _block(message: str) -> int:
+    _BLOCKED.append(message)
     print(f"BLOCKED: {message}", file=sys.stderr)
     return 2
 
@@ -248,7 +252,112 @@ def _check_bash(tool_input: dict, cwd: str, repo) -> int:
     return 0
 
 
+# Antigravity (`--format antigravity`). Its hooks read a different payload and must answer on stdout
+# with a JSON object that always holds a "decision"; any other exit code is ignored, so this format
+# always exits 0. Tool names are those in Antigravity's hooks documentation, plus the older names its
+# app may still send.
+AG_SHELL_TOOLS = {"run_command"}
+AG_EDIT_TOOLS = {"write_file", "edit_file", "write_to_file", "replace_file_content",
+                 "multi_replace_file_content", "create_file"}
+AG_READ_TOOLS = {"read_file", "view_file"}
+# The hook matcher in .agents/hooks.json: every tool above, so the guard never runs for the rest.
+AG_MATCHER = "|".join(sorted(AG_SHELL_TOOLS | AG_EDIT_TOOLS | AG_READ_TOOLS))
+
+# The kit's deny baseline, the same rules Claude Code gets in .claude/settings.json and under the same
+# names, so one "permissions_deny_opt_out" list in the kit's config drops a rule in both tools.
+# Claude Code enforces these itself; here only this hook does, and a hook can fail open.
+AG_ENV_FILES = (("Read(**/.env)", ".env"), ("Read(**/.env.local)", ".env.local"),
+                ("Read(**/.env.*.local)", ".env.*.local"), ("Read(**/.env.production)", ".env.production"))
+AG_ASK_EDIT = "Edit(**/.agent-workflow/**)"
+
+
+def _opt_outs(repo: str) -> set:
+    try:
+        return set(_read_first(repo, CONFIG_PATHS).get("permissions_deny_opt_out", []))
+    except Exception:
+        return set()
+
+
+def _denied_command(command: str, skip: set):
+    """The deny rule a shell command breaks, or None. Like Claude Code's prefix rules, each simple
+    command is matched from its first word: a speed bump, not a boundary."""
+    for piece in SEPARATORS.split(command):
+        try:
+            words = shlex.split(piece)
+        except ValueError:
+            continue
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] == "sudo" and "Bash(sudo *)" not in skip:
+            return "Bash(sudo *)"
+        if words[:2] == ["git", "push"] and len(words) >= 3 and words[2] in ("--force", "-f"):
+            rule = f"Bash(git push {words[2]})" if len(words) == 3 else f"Bash(git push {words[2]} *)"
+            if rule not in skip:
+                return rule
+    return None
+
+
+def _denied_read(path: str, skip: set):
+    import fnmatch
+    name = os.path.basename(path)
+    for rule, pattern in AG_ENV_FILES:
+        if rule not in skip and fnmatch.fnmatchcase(name, pattern):
+            return rule
+    return None
+
+
+def _answer(decision: str, reason: str = "") -> int:
+    print(json.dumps({"decision": decision, **({"reason": reason} if reason else {})}))
+    return 0
+
+
+def _antigravity(data: dict, repo: str) -> int:
+    call = data.get("toolCall") or {}
+    name, args = call.get("name") or "", call.get("args") or {}
+    workspaces = data.get("workspacePaths") or []
+    cwd = data.get("cwd") or (workspaces[0] if workspaces else "") or repo
+    skip = _opt_outs(repo)
+    if name in AG_SHELL_TOOLS:
+        command = args.get("CommandLine") or ""
+        rule = _denied_command(command, skip)
+        if rule:
+            return _answer("deny", f"BLOCKED: the kit's deny baseline refuses this command ({rule}). "
+                                   "A repository drops the rule by listing it under permissions_deny_opt_out "
+                                   "in .agent-workflow/config.json.")
+        if _check_bash({"command": command}, cwd, repo):
+            return _answer("deny", f"BLOCKED: {_BLOCKED[-1]}")
+        return _answer("allow")
+    path = args.get("Path") or args.get("TargetFile") or args.get("AbsolutePath") or ""
+    if path and not os.path.isabs(path):
+        path = os.path.join(cwd, path)
+    if name in AG_READ_TOOLS:
+        rule = _denied_read(path, skip)
+        if rule:
+            return _answer("deny", f"BLOCKED: the kit's deny baseline keeps this file out of reach ({rule}): "
+                                   "it holds real secrets. Use the tracked template, such as .env.example.")
+        return _answer("allow")
+    if name in AG_EDIT_TOOLS and path:
+        if _check_edit({"file_path": path}, repo):
+            return _answer("deny", f"BLOCKED: {_BLOCKED[-1]}")
+        real = os.path.realpath(path)
+        if (AG_ASK_EDIT not in skip and _inside(real, repo)
+                and ".agent-workflow" in os.path.relpath(real, repo).split(os.sep)):
+            return _answer("ask", "This edits the workflow kit's own folder, whose config holds the shell "
+                                  "commands the Stop checks run. Allow it only if you meant to change them.")
+    return _answer("allow")
+
+
 def main() -> int:
+    if "--format" in sys.argv[1:] and "antigravity" in sys.argv[1:]:
+        try:
+            data = json.load(sys.stdin)
+            repo = os.path.realpath(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+            return _antigravity(data if isinstance(data, dict) else {}, repo)
+        except Exception:
+            return _answer("allow")  # fail open, as below: a broken guard must never block all editing
     try:
         data = json.load(sys.stdin)
         tool_input = data.get("tool_input") or {}
