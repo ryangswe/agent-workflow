@@ -18,8 +18,9 @@ without the previous step's verdict. These lists make those questions routine.
   or `→ existing issue N` for an item that found a problem, and the rest grouped as
   `n/a: <items> (<one reason>)`. An item you could not settle goes under UNRESOLVED QUESTIONS.
 - Then apply any review additions this repository keeps: project-specific risks such as supported
-  browsers, shipped client versions or data that must stay sealed, in `CLAUDE.md` or a file it
-  names (for example `docs/review-additions.md`, which keeps the always-loaded `CLAUDE.md` small).
+  browsers, shipped client versions or data that must stay sealed, in the instructions file
+  (`AGENTS.md`, or `CLAUDE.md` in Claude Code) or a file it names (for example
+  `docs/review-additions.md`, which keeps the always-loaded instructions small).
   This file is managed by the workflow kit, so project lines never go here.
 
 ## 1. State and lifecycle

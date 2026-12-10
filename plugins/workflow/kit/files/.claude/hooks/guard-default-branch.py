@@ -27,7 +27,7 @@ that wires it. Every other folder passes, as do bare repositories and submodules
 Known gaps: shell writes (sed -i, cat >>) are not judged, only commits and pushes are, so a shell
 write on main is caught when it is committed. The command parser follows `git -C <dir>` and a
 leading `cd <dir> &&`; anything cleverer (eval, scripts, aliases) passes. This hook is a backstop
-for an agent following CLAUDE.md, not a security boundary: branch protection on the remote is.
+for an agent following its instructions file, not a security boundary: branch protection on the remote is.
 """
 
 import json

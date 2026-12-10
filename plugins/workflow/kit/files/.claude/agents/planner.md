@@ -12,7 +12,7 @@ current state), never for edits, commits, installs or builds that change the tre
 
 ## Read first
 
-`CLAUDE.md`: its orchestration rules set what a plan must cover, and its owner-only actions
+the instructions file (`AGENTS.md`, or `CLAUDE.md` in Claude Code): its orchestration rules set what a plan must cover, and its owner-only actions
 what must stay a gate. Read the docs it points to for the area the plan touches. If the repo has
 `docs/decisions.md`, check the index before proposing anything near a live decision, and read the
 detail entry (`rg -n -A2 '^## <date>' docs/decisions/<theme>.md`) for its rationale and rejected
@@ -35,7 +35,7 @@ Follow `docs/plans/_template.md`. At minimum:
    labelling, decisions), give the total hours in the header.
 5. **For larger plans** (several delegated tasks, or work that runs at the same time), the
    template's optional task fields: a **Model** when a task needs more than its agent's default
-   (for example `executor` on Opus for a subtle concurrency or data-migration change),
+   (for example `executor` on a stronger model for a subtle concurrency or data-migration change),
    **Escalate if** for conditions specific to one task, and **Parallel with**.
 6. **Concurrency**, only when tasks will run at the same time: the table from the
    `parallel-work` skill.
