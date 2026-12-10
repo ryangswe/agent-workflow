@@ -1315,7 +1315,8 @@ class MoveTests(unittest.TestCase):
         (p / ".github/workflows").mkdir(parents=True)
         (p / ".github/workflows/ci.yml").write_text("steps:\n  - run: python3 .claude/workflow/check.py\n")
         (p / "docs/plans").mkdir(parents=True, exist_ok=True)
-        (p / "docs/plans/2026-01-01-history.md").write_text("Ran `.claude/workflow/check.py`.\n")
+        (p / "docs/plans/2026-01-01-history.md").write_text(
+            "# History\n\n- **Status:** Done\n\nRan `.claude/workflow/check.py`.\n")
         with open(p / "CLAUDE.md", "a") as f:
             f.write("\nThe guard lives in `.claude/hooks/guard-default-branch.py`.\n")
         self.commit("the repository's own changes")
@@ -1464,6 +1465,28 @@ class MoveTests(unittest.TestCase):
         out = self.repo.check()
         self.assertEqual(out.returncode, 1)
         self.assertIn("old paths: CLAUDE.md:", out.stdout)
+
+    def test_a_dry_run_lists_a_hand_changed_hook_command_as_the_apply_will(self) -> None:
+        settings = self.settings()
+        for g in settings["hooks"]["PreToolUse"]:
+            for h in g["hooks"]:
+                if "guard-default-branch.py" in h["command"]:
+                    h["command"] += " --verbose"
+        (self.p / ".claude/settings.json").write_text(json.dumps(settings, indent=2))
+        self.commit("a hand-changed guard command")
+        self.assertIn("OLD PATH  .claude/settings.json:", self.repo.kit("sync").stdout)
+        self.assertIn("OLD PATH  .claude/settings.json:", self.repo.kit("sync", "--apply").stdout)
+
+    def test_an_open_plan_is_listed_and_a_closed_one_is_not(self) -> None:
+        plans = self.p / "docs/plans"
+        plans.mkdir(parents=True, exist_ok=True)
+        (plans / "2026-01-01-open.md").write_text("# Open\n\n- **Status:** Approved\n\nRun `.claude/workflow/check.py`.\n")
+        (plans / "2026-01-02-done.md").write_text("# Done\n\n- **Status:** Done\n\nRan `.claude/workflow/check.py`.\n")
+        (plans / "2026-01-02-done-log.md").write_text("Ran `.claude/workflow/check.py`.\n")
+        self.commit("plans")
+        out = self.repo.kit("sync", "--apply").stdout
+        self.assertIn("OLD PATH  docs/plans/2026-01-01-open.md:", out)
+        self.assertNotIn("2026-01-02-done", out)
 
     def test_drop_stubs_works_with_the_lock_committed(self) -> None:
         self.repo.kit("sync", "--apply")
@@ -1670,6 +1693,22 @@ class InstructionsTests(unittest.TestCase):
         self.init("light", "claude")
         (self.p / "AGENTS.md").write_text("# For another tool\n" + "x" * 30000 + "\n")
         self.assert_check(0)
+
+    def test_a_claude_only_repository_ignores_another_tools_agents_folder(self) -> None:
+        self.init("light", "claude")
+        (self.p / ".agents/skills/deploy").mkdir(parents=True)
+        (self.p / ".agents/skills/deploy/SKILL.md").write_text("no header\n")
+        (self.p / ".agents/rules").mkdir(parents=True)
+        (self.p / ".agents/rules/style.md").write_text("# No header\n")
+        self.assert_check(0)
+
+    def test_adding_a_tool_beside_an_existing_agents_md_says_to_merge_by_hand(self) -> None:
+        self.init("light", "claude")
+        (self.p / "AGENTS.md").write_text("# Already here\n")
+        out = self.repo.kit("sync", "--apply", "--add-tool", "antigravity")
+        self.assertIn("merge CLAUDE.md's text into AGENTS.md by hand", out.stdout)
+        self.assertIn("Until then check.py fails", out.stdout)
+        self.assertEqual((self.p / "AGENTS.md").read_text(), "# Already here\n")
 
     def test_drifted_skill_copies_fail(self) -> None:
         self.init("light", "claude,antigravity")

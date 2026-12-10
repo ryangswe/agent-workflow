@@ -140,14 +140,16 @@ def check_instructions(root: Path, cfg: dict, tools: set, r: Report) -> None:
                 check_expanded(rule, root, r)
 
 
-def check_skills(root: Path, r: Report) -> None:
+def check_skills(root: Path, tools: set, r: Report) -> None:
     texts = [(root / name).read_text(encoding="utf-8-sig") for name in ("CLAUDE.md", "AGENTS.md")
              if (root / name).exists()]
     for agents in (root / ".claude/agents", root / ".agents/agents"):
         if agents.is_dir():
             texts += [p.read_text(encoding="utf-8-sig") for p in sorted(agents.glob("*.md"))]
     text = "\n".join(texts)
-    for folder in (".claude/skills", ".agents/skills"):
+    # Other tools use .agents/ too, so it is checked only for a repository that names Antigravity.
+    folders = (".claude/skills", ".agents/skills") if "antigravity" in tools else (".claude/skills",)
+    for folder in folders:
         skills_dir = root / folder
         if not skills_dir.is_dir():
             continue
@@ -166,13 +168,13 @@ def check_skills(root: Path, r: Report) -> None:
                 r.fail("skills", f"{label}: not named in backticks in CLAUDE.md, AGENTS.md or an agent "
                                  "file, so nothing tells an agent to load it")
             other = root / ".agents/skills" / skill.name / "SKILL.md"
-            if folder == ".claude/skills" and other.exists() and (
+            if folder == ".claude/skills" and "antigravity" in tools and other.exists() and (
                     file.read_bytes().replace(b"\r\n", b"\n") != other.read_bytes().replace(b"\r\n", b"\n")):
                 r.fail("skills", f"{skill.name}: the copies in .claude/skills/ and .agents/skills/ differ; "
                                  "a repository that edits a skill edits both copies")
 
 
-def check_rules(root: Path, r: Report) -> None:
+def check_rules(root: Path, tools: set, r: Report) -> None:
     rules_dir = root / ".claude/rules"
     for rule in sorted(rules_dir.rglob("*.md")) if rules_dir.is_dir() else []:
         name = rule.relative_to(rules_dir)
@@ -191,6 +193,8 @@ def check_rules(root: Path, r: Report) -> None:
             if prefix and not (root / prefix).exists():
                 r.fail("rules", f"{name}: `{glob}` names `{prefix}`, which does not exist")
     agents_rules = root / ".agents/rules"
+    if "antigravity" not in tools:
+        return  # another tool's rules folder
     for rule in sorted(agents_rules.rglob("*.md")) if agents_rules.is_dir() else []:
         fm = frontmatter(rule.read_text(encoding="utf-8-sig")) or ""
         m = re.search(r"^trigger: *(\S+) *$", fm, re.M)
@@ -358,9 +362,10 @@ def main() -> int:
                      if p.exists()), root / ".claude/workflow.json")
     cfg = {**DEFAULTS, **(json.loads(cfg_path.read_text(encoding="utf-8-sig")) if cfg_path.exists() else {})}
     r = Report()
-    check_instructions(root, cfg, repo_tools(root), r)
-    check_skills(root, r)
-    check_rules(root, r)
+    tools = repo_tools(root)
+    check_instructions(root, cfg, tools, r)
+    check_skills(root, tools, r)
+    check_rules(root, tools, r)
     check_decisions(root, cfg, r)
     check_plans(root, r)
     check_stop_checks(cfg, r)

@@ -120,3 +120,16 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   - `check.py` gains these rules: the instruction files for each set of tools, Antigravity's
     24,000-byte cut with includes expanded, identical skill copies, and known `trigger:` values.
   - `InstructionsTests` covers T7's criteria. The suite ran OK.
+- **Re-review of pull request 3.** The reviewer confirmed that findings 1 to 4 and 7 are fixed,
+  and that T6 and T7 meet their spec. It ran the new `check.py` read-only against the seven kit
+  repositories, and all seven passed. It found four minor problems, all now fixed and tested:
+  - A Claude-only repository with another tool's `.agents/` folder failed `check.py`. The
+    `.agents/` checks now run only when the lock names Antigravity.
+  - A dry run hid a hand-changed hook command that the apply then listed. The filter now compares
+    the whole command.
+  - Only a closed dated plan, and its log, counts as a record. An open plan's lines are listed,
+    because someone may still follow its steps.
+  - The note after `--add-tool` now says `check.py` fails until the split. When `AGENTS.md`
+    already exists, it says to merge by hand.
+
+  The suite ran OK.

@@ -328,9 +328,24 @@ def refuse_move(target: Path, refusals: list[str]) -> int:
     return 1
 
 
-# Records of what was true when they were written: a dated plan, and the decisions archive. A line
-# there that names an old path is history, not a caller to fix.
-RECORDS = re.compile(r"^docs/plans/\d{4}-\d{2}-\d{2}-[^/]*\.md$|^docs/decisions/archive/")
+# Records of what was true when they were written: a closed dated plan (or its log), and the
+# decisions archive. A line there that names an old path is history, not a caller to fix. An open
+# plan's steps may still be followed, so its lines are listed.
+DATED_PLAN = re.compile(r"^docs/plans/(\d{4}-\d{2}-\d{2}-[^/]*?)(-log)?\.md$")
+CLOSED = re.compile(r"^- \*\*Status:\*\*\s*\**\s*(Done|Closed|Superseded|Shelved)\b", re.I | re.M)
+
+
+def is_record(target: Path, path: str) -> bool:
+    if path.startswith("docs/decisions/archive/"):
+        return True
+    m = DATED_PLAN.match(path)
+    if not m:
+        return False
+    try:
+        head = "\n".join((target / f"docs/plans/{m.group(1)}.md").read_text(encoding="utf-8").split("\n")[:12])
+    except (OSError, UnicodeDecodeError):
+        return False
+    return bool(CLOSED.search(head))
 
 
 def old_path_lines(target: Path, skip: set[str], rewired: bool = False) -> list[str] | None:
@@ -348,10 +363,23 @@ def old_path_lines(target: Path, skip: set[str], rewired: bool = False) -> list[
     skip = skip | {LOCK, OLD_LOCK}
 
     def kit_command(line: str) -> bool:
-        return rewired and line.startswith(SETTINGS + ":") and any(
-            old in line.replace('\\"', '"') for old in OLD_COMMANDS)
-    lines = [line for line in out.stdout.splitlines() if not kit_command(line)
-             and line.split(":", 1)[0] not in skip and not RECORDS.match(line.split(":", 1)[0])]
+        if not (rewired and line.startswith(SETTINGS + ":")):
+            return False
+        m = re.search(r'"command":\s*("(?:[^"\\]|\\.)*")', line)
+        try:
+            return bool(m) and json.loads(m.group(1)) in OLD_COMMANDS
+        except ValueError:
+            return False
+    records: dict[str, bool] = {}
+    lines = []
+    for line in out.stdout.splitlines():
+        path = line.split(":", 1)[0]
+        if path in skip or kit_command(line):
+            continue
+        if path not in records:
+            records[path] = is_record(target, path)
+        if not records[path]:
+            lines.append(line)
     return [line if len(line) <= 200 else line[:197] + "..." for line in lines]
 
 
@@ -706,9 +734,13 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
             else:
                 print(f"would seed {entry['target']}")
                 pending += 1
-        if split and "antigravity" in tools:
+        if split and "antigravity" in tools and (target / "AGENTS.md").exists():
+            print("NOTE      CLAUDE.md and AGENTS.md both exist: merge CLAUDE.md's text into AGENTS.md "
+                  "by hand and make CLAUDE.md's first line `@AGENTS.md`. Until then check.py fails.")
+        elif split and "antigravity" in tools:
             print("NOTE      Antigravity reads AGENTS.md, and CLAUDE.md is the repository's own: run "
-                  "`workflow-kit split-instructions --apply` to move its text into AGENTS.md")
+                  "`workflow-kit split-instructions --apply` to move its text into AGENTS.md. Until "
+                  "then check.py fails.")
     moved = lock.get("moved") or {}
     for old in [old for old in moved if not (target / old).exists()]:
         del moved[old]  # merged into the new file and deleted: the stub, if any, comes back below
