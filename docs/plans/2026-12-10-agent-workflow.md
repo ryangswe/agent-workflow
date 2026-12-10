@@ -479,7 +479,8 @@ In Antigravity it works the same way.
   - the account's activity setting, and whether prompts and code are kept or used for training;
   - that the run uses the existing subscription sign-in, with no API key and nothing billed per
     use;
-  - whether `--skip-probe` behaves as `agy --help` describes.
+  - that runs of the kit's review tool with `--skip-probe`, whose isolation is unproven, are limited by
+    the points above.
 
   The owner may also choose to run the commands below themselves.
 - **Objective:** Once the owner has approved, run `agy` in a throwaway public repository with a
