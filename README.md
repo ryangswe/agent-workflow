@@ -123,13 +123,13 @@ decisions, plans, handoffs), when to hand off, and how an unattended run survive
 | Stop checks hook (holds a session that broke a check which passed earlier; off until configured) | ✓ | ✓ |
 | Deny baseline in `.claude/settings.json` (force-push, `sudo`, reading local and production `.env` files) | ✓ | ✓ |
 | `reviewer` (Opus) and `Explore` (Haiku) agents | ✓ | ✓ |
-| Review checklists (`.claude/review-checklists.md`: seven checklists the reviewer picks from) | ✓ | ✓ |
+| Review checklists (`.agent-workflow/review-checklists.md`: seven checklists the reviewer picks from) | ✓ | ✓ |
 | `checkpoint` skill | ✓ | ✓ |
 | Rule for pull requests from `agent/` and `copilot/` branches (`.claude/rules/unattended-agent-prs.md`: diffs only, never run on the owner's machine) | ✓ | ✓ |
 | `handoff` skill (end a session into the repo, print a starting prompt) | ✓ | ✓ |
 | `gc` skill and `gc.py` (remove worktrees and branches already in the default branch) | ✓ | ✓ |
 | Decisions record (`docs/decisions.md` + theme files, status lines) | ✓ | ✓ |
-| Workflow check (`.claude/workflow/check.py`) | ✓ | ✓ |
+| Workflow check (`.agent-workflow/check.py`) | ✓ | ✓ |
 | `planner`, `architect` (Fable) and `executor` (Sonnet) agents | | ✓ |
 | `parallel-work` skill | | ✓ |
 | Plans (`docs/plans/` README, template, active-list check) | | ✓ |
@@ -142,8 +142,8 @@ a file, `sync` shows the diff; merge by hand and run `workflow-kit resolve <path
 managed file, delete it and run `workflow-kit exclude <path>`; for a hook, `sync --apply` then
 removes the kit's wiring for it from `.claude/settings.json`, and reports any wiring the repository
 wrote itself. **Seeded** files (`CLAUDE.md`, the decisions docs, `docs/plans/README.md`,
-`.claude/workflow.json`) are written once and belong to the repository; `sync` never rewrites or
-restores them.
+`.agent-workflow/config.json`) are written once and belong to the repository; `sync` never rewrites
+or restores them.
 
 ## Install the plugin (your machine)
 
@@ -181,7 +181,7 @@ check, commit). `status`, `sync [--apply] [--level full]`, `resolve` and `exclud
 
 ## What gets checked
 
-`python3 .claude/workflow/check.py` (run it in CI or the test suite):
+`python3 .agent-workflow/check.py` (run it in CI or the test suite):
 
 - `CLAUDE.md` stays under its byte budget (14 KB by default).
 - Every skill has a matching `name:` and a description, and is named in `CLAUDE.md` or an agent.
@@ -197,15 +197,16 @@ check, commit). `status`, `sync [--apply] [--level full]`, `resolve` and `exclud
 - `stop_checks`, if set, is a list of checks with a name, a command and a timeout, adding up to no
   more than 60 seconds each and 120 in all.
 
-Budgets, the branch guard's exempt folders and the Stop checks live in `.claude/workflow.json`.
+Budgets, the branch guard's exempt folders and the Stop checks live in
+`.agent-workflow/config.json`.
 
 ## Stop checks
 
-When a session stops after changing the repository, `.claude/hooks/stop-checks.py` runs a few quick
-checks. It holds the session only when a check that passed earlier in the same session now fails,
-and then only once for each break. A check that was already failing when the session began to edit
-produces a notice and never holds anyone. The hook does nothing until `.claude/workflow.json` lists
-the checks:
+When a session stops after changing the repository, `.agent-workflow/hooks/stop-checks.py` runs a
+few quick checks. It holds the session only when a check that passed earlier in the same session now
+fails, and then only once for each break. A check that was already failing when the session began to
+edit produces a notice and never holds anyone. The hook does nothing until
+`.agent-workflow/config.json` lists the checks:
 
 ```json
 "stop_checks": [
@@ -240,7 +241,7 @@ that hold real values rather than `.env.*`, which would also hide tracked templa
 win over any allow at any scope, so the list stays short. Sync adds missing rules and removes only
 rules an earlier kit added and has since withdrawn (`Read(**/.env.*)`), saying so in its output. To
 drop one, delete it from `settings.json` and list it under `"permissions_deny_opt_out"` in
-`.claude/workflow.json`, or sync will put it back.
+`.agent-workflow/config.json`, or sync will put it back.
 
 The kit leaves Claude Code's bash sandbox off, because it can break SSH remotes, local dev
 servers and GPU tools. Turn it on per repository with `/sandbox` once you've checked that the

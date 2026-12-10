@@ -3,7 +3,7 @@
   "about": "The same reviewer on Sonnet at medium effort.",
   "files": {
     ".claude/agents/reviewer.md": "../../../plugins/workflow/kit/files/.claude/agents/reviewer.md",
-    ".claude/review-checklists.md": "../../../plugins/workflow/kit/files/.claude/review-checklists.md"
+    ".agent-workflow/review-checklists.md": "../../../plugins/workflow/kit/files/.agent-workflow/review-checklists.md"
   },
   "frontmatter": {
     "model": "sonnet",

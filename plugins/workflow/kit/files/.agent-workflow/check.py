@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Check that the workflow's docs and config agree with themselves.
 
-    python3 .claude/workflow/check.py            # from the repository root
-    python3 .claude/workflow/check.py --root DIR
+    python3 .agent-workflow/check.py            # from the repository root
+    python3 .agent-workflow/check.py --root DIR
 
 Copied into the repository by the workflow kit (managed: `workflow-kit sync` updates it). Run it
 in CI or a test so a broken rule fails a build rather than relying on anyone to remember it.
-Budgets come from `.claude/workflow.json`. Standard library only; exit 1 on any failure.
+Budgets come from `.agent-workflow/config.json`. Standard library only; exit 1 on any failure.
 
 Checks:
 - CLAUDE.md stays under its byte budget (it loads in every session).
@@ -21,8 +21,10 @@ Checks:
   `live, indexed`, and every claim names an index line.
 - docs/plans/README.md, if present: its "Active plans" list agrees with each dated plan's
   `Status:` line (a closed plan is not listed; an open one is).
-- "stop_checks" in .claude/workflow.json, if present: a non-empty list of checks, each with a
+- "stop_checks" in .agent-workflow/config.json, if present: a non-empty list of checks, each with a
   name, a command and a positive timeout_seconds of at most 60, adding up to no more than 120.
+- Once a repository has no stubs at the old script paths (it excluded them, or never had them),
+  CLAUDE.md, AGENTS.md and the config name no path from the kit's old layout in .claude/.
 """
 
 from __future__ import annotations
@@ -46,8 +48,15 @@ STATUS = re.compile(
 INDEX_LINE = re.compile(r"^- (\d{4}-\d{2}(?:-\d{2})?) — ")
 HEADING = re.compile(r"^## (\d{4}-\d{2}(?:-\d{2})?) — ")
 TERMINAL = re.compile(r"^(Done|Closed|Superseded|Shelved)\b", re.I)
-STOP_CHECKS_CAP_SECONDS = 120  # CAP_SECONDS in .claude/hooks/stop-checks.py
+STOP_CHECKS_CAP_SECONDS = 120  # CAP_SECONDS in .agent-workflow/hooks/stop-checks.py
 STOP_CHECK_MAX_SECONDS = 60    # PER_CHECK_SECONDS there
+# Paths of the kit's old layout (OLD_PATHS in workflow-kit), and the stubs that keep three of them
+# working in a repository moved from it.
+OLD_PATHS = (".claude/workflow.lock.json", ".claude/workflow.json", ".claude/workflow/check.py",
+             ".claude/workflow/gc.py", ".claude/hooks/guard-default-branch.py",
+             ".claude/hooks/stop-checks.py", ".claude/review-checklists.md")
+STUBS = (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py",
+         ".claude/workflow/check.py")
 
 
 class Report:
@@ -251,11 +260,32 @@ def check_stop_checks(cfg: dict, r: Report) -> None:
                "pick a quicker subset")
 
 
+def check_old_paths(root: Path, cfg_path: Path, r: Report) -> None:
+    lock_path = root / ".agent-workflow/lock.json"
+    try:
+        lock = json.loads(lock_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return  # the old layout, or no kit lock: nothing has moved
+    if not isinstance(lock, dict):
+        return
+    excluded = set(lock.get("excluded") or [])
+    if lock.get("legacy") and not all(stub in excluded for stub in STUBS):
+        return  # the stubs still answer at the old paths
+    for path in (root / "CLAUDE.md", root / "AGENTS.md", cfg_path):
+        if not path.is_file():
+            continue
+        for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+            old = next((old for old in OLD_PATHS if old in line), None)
+            if old:
+                r.fail("old paths", f"{path.relative_to(root)}:{n} names {old}, which the kit moved "
+                                    "to .agent-workflow/")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
     root = Path(parser.parse_args().root).resolve()
-    # The config is moving from .claude/workflow.json to .agent-workflow/config.json; new path first.
+    # Earlier kits kept the config at .claude/workflow.json; a repository not yet moved still does.
     cfg_path = next((p for p in (root / ".agent-workflow/config.json", root / ".claude/workflow.json")
                      if p.exists()), root / ".claude/workflow.json")
     cfg = {**DEFAULTS, **(json.loads(cfg_path.read_text(encoding="utf-8-sig")) if cfg_path.exists() else {})}
@@ -266,6 +296,7 @@ def main() -> int:
     check_decisions(root, cfg, r)
     check_plans(root, r)
     check_stop_checks(cfg, r)
+    check_old_paths(root, cfg_path, r)
     for failure in r.failures:
         print(f"FAIL {failure}")
     if not r.failures:

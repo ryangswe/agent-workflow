@@ -3,7 +3,7 @@
   "about": "Baseline: the kit's reviewer and review checklists, Opus at high effort, through claude -p.",
   "files": {
     ".claude/agents/reviewer.md": "../../../plugins/workflow/kit/files/.claude/agents/reviewer.md",
-    ".claude/review-checklists.md": "../../../plugins/workflow/kit/files/.claude/review-checklists.md"
+    ".agent-workflow/review-checklists.md": "../../../plugins/workflow/kit/files/.agent-workflow/review-checklists.md"
   },
   "frontmatter": {
     "model": "opus",

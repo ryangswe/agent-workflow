@@ -1,9 +1,9 @@
 {
   "name": "A-nochecklists",
-  "about": "The baseline without .claude/review-checklists.md; the reviewer notes the missing file and uses its Evaluate list alone.",
+  "about": "The baseline without .agent-workflow/review-checklists.md; the reviewer notes the missing file and uses its Evaluate list alone.",
   "files": {
     ".claude/agents/reviewer.md": "../../../plugins/workflow/kit/files/.claude/agents/reviewer.md",
-    ".claude/review-checklists.md": null
+    ".agent-workflow/review-checklists.md": null
   },
   "frontmatter": {
     "model": "opus",

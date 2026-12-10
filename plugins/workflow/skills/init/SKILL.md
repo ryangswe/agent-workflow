@@ -10,9 +10,10 @@ sessions alike. `workflow-kit` (on PATH while this plugin is enabled) does the c
 parts that need judgement: choosing the level and filling in `CLAUDE.md`.
 
 1. **Check the repository.** Confirm you are at its root and on a feature branch, not
-   `main`/`master` (create one: `git checkout -b workflow-kit`). If `.claude/workflow.lock.json`
+   `main`/`master` (create one: `git checkout -b workflow-kit`). If `.agent-workflow/lock.json`
    exists, the kit is already here: run `workflow-kit status` and switch to the upgrade steps
-   below if the owner wants the full level.
+   below if the owner wants the full level. If `.claude/workflow.lock.json` exists instead, the
+   kit is here in its older layout: use the `sync` skill, which moves it.
 
 2. **Choose the level with the owner.** Recommend one:
    - **light**: `CLAUDE.md`, the branch guard, the `reviewer` and `Explore` agents with the review
@@ -36,9 +37,9 @@ parts that need judgement: choosing the level and filling in `CLAUDE.md`.
    `docs/decisions/process.md` the same way.
 
 5. **Wire the check into CI or the test suite** if the repository has either, so
-   `python3 .claude/workflow/check.py` runs on every change. Show the owner the change.
+   `python3 .agent-workflow/check.py` runs on every change. Show the owner the change.
 
-6. **Verify:** `python3 .claude/workflow/check.py` passes; stage the new files by explicit path and
+6. **Verify:** `python3 .agent-workflow/check.py` passes; stage the new files by explicit path and
    commit (`chore: set up the workflow kit (<level>)`). Do not push unless the owner asks.
 
 ## Moving up to full
@@ -54,5 +55,5 @@ parts that need judgement: choosing the level and filling in `CLAUDE.md`.
 - the light file's "Review and verification" section is replaced by "Review, integration and
   closeout".
 
-Fill the new comments, run `python3 .claude/workflow/check.py` (it fails until `parallel-work` is
+Fill the new comments, run `python3 .agent-workflow/check.py` (it fails until `parallel-work` is
 named) and commit.

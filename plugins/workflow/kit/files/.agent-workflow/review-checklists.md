@@ -103,7 +103,7 @@ a pointer, writes a manifest or index, or changes a step of an operator procedur
 
 Use when the diff touches sign-in, tokens, sessions, permissions or user data, adds a log line,
 error message or request that carries user data, a token or a path, publishes something, adds
-third-party code, or changes a hook or the `stop_checks` in `.claude/workflow.json`.
+third-party code, or changes a hook or the `stop_checks` in `.agent-workflow/config.json`.
 
 1. Is every input from outside (a message, URL, file, request or stored value) validated
    before use, not cast?

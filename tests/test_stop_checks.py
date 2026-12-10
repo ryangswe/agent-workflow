@@ -1,4 +1,4 @@
-"""Tests for the Stop checks hook (kit/files/.claude/hooks/stop-checks.py).
+"""Tests for the Stop checks hook (kit/files/.agent-workflow/hooks/stop-checks.py).
 
     python3 -m unittest tests.test_stop_checks
 
@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HOOK = ROOT / "plugins/workflow/kit/files/.claude/hooks/stop-checks.py"
+HOOK = ROOT / "plugins/workflow/kit/files/.agent-workflow/hooks/stop-checks.py"
 SESSION = "sess-1"
 
 
@@ -39,8 +39,8 @@ class StopChecksTests(unittest.TestCase):
         git(self.repo, "init", "-q", "-b", "main")
         git(self.repo, "config", "user.email", "t@example.com")
         git(self.repo, "config", "user.name", "t")
-        (self.repo / ".claude/hooks").mkdir(parents=True)
-        self.hook = self.repo / ".claude/hooks/stop-checks.py"
+        (self.repo / ".agent-workflow/hooks").mkdir(parents=True)
+        self.hook = self.repo / ".agent-workflow/hooks/stop-checks.py"
         shutil.copy(HOOK, self.hook)
         self.runs = self.tmp / "runs.log"  # outside the repo: counting runs changes no fingerprint
         (self.repo / "flag").write_text("0\n")
@@ -62,7 +62,7 @@ class StopChecksTests(unittest.TestCase):
         cfg = {"branch_guard_exempt": []}
         if checks is not None:
             cfg["stop_checks"] = checks
-        (self.repo / ".claude/workflow.json").write_text(json.dumps(cfg))
+        (self.repo / ".agent-workflow/config.json").write_text(json.dumps(cfg))
 
     def hook_run(self, command: str, payload: dict | str) -> subprocess.CompletedProcess:
         stdin = payload if isinstance(payload, str) else json.dumps(payload)
@@ -212,10 +212,10 @@ class StopChecksTests(unittest.TestCase):
         self.assertFalse(self.state_file().exists())
 
     def test_outside_git_it_exits_0(self) -> None:
-        loose = self.tmp / "loose/.claude/hooks"
+        loose = self.tmp / "loose/.agent-workflow/hooks"
         loose.mkdir(parents=True)
         shutil.copy(HOOK, loose / "stop-checks.py")
-        (self.tmp / "loose/.claude/workflow.json").write_text(json.dumps({"stop_checks": [self.flag_check()]}))
+        (self.tmp / "loose/.agent-workflow/config.json").write_text(json.dumps({"stop_checks": [self.flag_check()]}))
         result = subprocess.run([sys.executable, str(loose / "stop-checks.py"), "stop"],
                                 input=json.dumps({"session_id": SESSION}), capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)

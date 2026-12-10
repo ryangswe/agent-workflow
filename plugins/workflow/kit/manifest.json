@@ -17,8 +17,8 @@
       ]
     },
     {
-      "target": ".claude/workflow.json",
-      "source": ".claude/workflow.json",
+      "target": ".agent-workflow/config.json",
+      "source": ".agent-workflow/config.json",
       "mode": "seeded",
       "levels": [
         "light",
@@ -52,8 +52,8 @@
       ]
     },
     {
-      "target": ".claude/hooks/guard-default-branch.py",
-      "source": ".claude/hooks/guard-default-branch.py",
+      "target": ".agent-workflow/hooks/guard-default-branch.py",
+      "source": ".agent-workflow/hooks/guard-default-branch.py",
       "mode": "managed",
       "levels": [
         "light",
@@ -62,8 +62,8 @@
       "executable": true
     },
     {
-      "target": ".claude/hooks/stop-checks.py",
-      "source": ".claude/hooks/stop-checks.py",
+      "target": ".agent-workflow/hooks/stop-checks.py",
+      "source": ".agent-workflow/hooks/stop-checks.py",
       "mode": "managed",
       "levels": [
         "light",
@@ -72,8 +72,8 @@
       "executable": true
     },
     {
-      "target": ".claude/workflow/check.py",
-      "source": ".claude/workflow/check.py",
+      "target": ".agent-workflow/check.py",
+      "source": ".agent-workflow/check.py",
       "mode": "managed",
       "levels": [
         "light",
@@ -82,8 +82,8 @@
       "executable": true
     },
     {
-      "target": ".claude/workflow/gc.py",
-      "source": ".claude/workflow/gc.py",
+      "target": ".agent-workflow/gc.py",
+      "source": ".agent-workflow/gc.py",
       "mode": "managed",
       "levels": [
         "light",
@@ -119,8 +119,8 @@
       ]
     },
     {
-      "target": ".claude/review-checklists.md",
-      "source": ".claude/review-checklists.md",
+      "target": ".agent-workflow/review-checklists.md",
+      "source": ".agent-workflow/review-checklists.md",
       "mode": "managed",
       "levels": [
         "light",
@@ -193,6 +193,39 @@
       "levels": [
         "full"
       ]
+    },
+    {
+      "target": ".claude/hooks/guard-default-branch.py",
+      "source": "legacy/guard-default-branch.py",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "executable": true,
+      "legacy": true
+    },
+    {
+      "target": ".claude/hooks/stop-checks.py",
+      "source": "legacy/stop-checks.py",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "executable": true,
+      "legacy": true
+    },
+    {
+      "target": ".claude/workflow/check.py",
+      "source": "legacy/check.py",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "executable": true,
+      "legacy": true
     }
   ]
 }

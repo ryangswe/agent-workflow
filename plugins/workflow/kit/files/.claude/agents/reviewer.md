@@ -16,10 +16,9 @@ Before reviewing:
 2. Read the plan or task specification the work was meant to satisfy.
 3. Inspect the diff, the changed files, their tests and the call sites they affect.
 4. Read further docs only where the changed area needs them.
-5. Read `review-checklists.md` from the `.claude/` folder this reviewer file sits in: normally
-   `.claude/review-checklists.md` at the root of the repository under review (find the root with
-   `git -C <reviewed checkout> rev-parse --show-toplevel` when you started elsewhere). Pick the
-   checklists the diff calls for. If the file is missing, write
+5. Read `.agent-workflow/review-checklists.md` at the root of the repository under review (find
+   the root with `git -C <reviewed checkout> rev-parse --show-toplevel` when you started elsewhere).
+   Pick the checklists the diff calls for. If the file is missing, write
    `checklists: none (review-checklists.md missing)` under SCOPE REVIEWED and review with the
    Evaluate list alone; a missing file is not a reason for BLOCKED.
 

@@ -11,13 +11,14 @@
 
 <!-- fill: the exact commands to install, typecheck/lint, test, build and run. /checkpoint reads
 this section. -->
-- Workflow check: `python3 .claude/workflow/check.py`
+- Workflow check: `python3 .agent-workflow/check.py`
 
 ## Working agreements
 
 - **Never change files on the default branch** (`main`/`master`). Branch first
-  (`git checkout -b <slug>`). `.claude/hooks/guard-default-branch.py` blocks edits, `git commit`
-  and pushes to it as a backstop, but does not judge other shell writes (`sed -i`, `>>`).
+  (`git checkout -b <slug>`). `.agent-workflow/hooks/guard-default-branch.py` blocks edits,
+  `git commit` and pushes to it as a backstop, but does not judge other shell writes (`sed -i`,
+  `>>`).
 - Record decisions a later session could plausibly reopen (direction, architecture, contracts,
   security, rejected alternatives): one line in the auto-loaded index @docs/decisions.md and the
   full entry in its `docs/decisions/<theme>.md`. The index header sets the format and budget.
@@ -40,7 +41,7 @@ this section. -->
 For non-trivial work the lead session is the orchestrator: it owns the goal, the architecture, the
 task graph, integration and every exchange with the owner. Workers are the agents in
 `.claude/agents/` (`planner`, `architect`, `executor`, `reviewer`, `Explore`); their report formats
-live there, and the reviewer's checklists in `.claude/review-checklists.md`.
+live there, and the reviewer's checklists in `.agent-workflow/review-checklists.md`.
 
 - **Milestone specs: do not edit files until the architecture and the first small change are
   explained and approved.** Inspect read-only first.

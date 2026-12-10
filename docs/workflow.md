@@ -137,4 +137,4 @@ flowchart TB
 
 `sync` updates the **managed** files (agents, skills, the hook, the check, the plan template) and
 never overwrites a local edit. **Seeded** files (`CLAUDE.md`, the decisions docs, the plans README,
-`.claude/workflow.json`) are written once and then belong to the repository.
+`.agent-workflow/config.json`) are written once and then belong to the repository.

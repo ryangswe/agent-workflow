@@ -19,10 +19,14 @@ include it and a mode:
   repository from then on (CLAUDE.md, the decisions docs, the config). `sync` never rewrites or
   restores them.
 
-`.claude/workflow.lock.json` in the repository records the level, the managed files the repository
+`.agent-workflow/lock.json` in the repository records the level, the managed files the repository
 has opted out of, and for each managed file the hash of the kit version it last took. That is what
 lets `sync` tell "the kit changed" apart from "this repository changed it". Hashes ignore CRLF vs LF,
 so a Windows checkout does not look edited. Standard library only; Python 3.9+.
+
+Earlier kits kept their own files in .claude/ (the lock was .claude/workflow.lock.json). The first
+`sync --apply` with this kit moves them to .agent-workflow/, rewires the hooks, leaves stubs at the
+three old script paths so old callers keep working, and lists the lines that still name an old path.
 """
 
 from __future__ import annotations
@@ -41,23 +45,44 @@ from datetime import date, datetime
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent / "kit"
-LOCK = ".claude/workflow.lock.json"
-# The kit's own files are moving to .agent-workflow/ (docs/plans/2026-12-10-agent-workflow.md). Until
-# that move ships, the kit writes the old paths, and reads the new path first wherever it reads.
-NEW_LOCK = ".agent-workflow/lock.json"
-CONFIG_PATHS = (".agent-workflow/config.json", ".claude/workflow.json")
+# The kit's own files live in .agent-workflow/. Earlier kits kept them in .claude/ (the "old
+# layout"); the first `sync --apply` with this kit moves a repository's files across.
+LOCK = ".agent-workflow/lock.json"
+OLD_LOCK = ".claude/workflow.lock.json"
+CONFIG = ".agent-workflow/config.json"
+OLD_CONFIG = ".claude/workflow.json"
+CONFIG_PATHS = (CONFIG, OLD_CONFIG)
 CHECK_PATHS = (".agent-workflow/check.py", ".claude/workflow/check.py")
+SETTINGS = ".claude/settings.json"
+LEVELS = ("light", "full")
+
+GUARD_FILE = ".agent-workflow/hooks/guard-default-branch.py"
+STOP_FILE = ".agent-workflow/hooks/stop-checks.py"
+OLD_GUARD_FILE = ".claude/hooks/guard-default-branch.py"
+OLD_STOP_FILE = ".claude/hooks/stop-checks.py"
+# Managed files the move takes from the old layout to the new one: old path -> new path.
+MOVED = {
+    OLD_GUARD_FILE: GUARD_FILE,
+    OLD_STOP_FILE: STOP_FILE,
+    ".claude/workflow/check.py": ".agent-workflow/check.py",
+    ".claude/workflow/gc.py": ".agent-workflow/gc.py",
+    ".claude/review-checklists.md": ".agent-workflow/review-checklists.md",
+}
+# The old copies that read the config. An edited one stays at its old path after the move, where a
+# CI job or a hook command may still run it, so it must already read the new config path.
+READS_CONFIG = (OLD_GUARD_FILE, OLD_STOP_FILE, ".claude/workflow/check.py")
+# Every path that only the old layout has, for the listing of lines that still name one.
+OLD_PATHS = (OLD_LOCK, OLD_CONFIG, *MOVED)
 
 
 def lock_path(target: Path) -> Path:
     """The lock this repository has: the new path if it exists, else the old one."""
-    new = target / NEW_LOCK
-    return new if new.exists() else target / LOCK
-SETTINGS = ".claude/settings.json"
-LEVELS = ("light", "full")
+    new = target / LOCK
+    return new if new.exists() else target / OLD_LOCK
 
-GUARD_FILE = ".claude/hooks/guard-default-branch.py"
-STOP_FILE = ".claude/hooks/stop-checks.py"
+
+def old_layout(target: Path) -> bool:
+    return not (target / LOCK).exists() and (target / OLD_LOCK).exists()
 
 
 def hook_command(path: str, arg: str = "") -> str:
@@ -70,7 +95,6 @@ def hook_command(path: str, arg: str = "") -> str:
 GUARD_MATCHER = "Edit|Write|NotebookEdit|Bash"
 OLD_GUARD_MATCHERS = ("Edit|Write|NotebookEdit", "Edit|Write")  # wired by earlier kit versions
 GUARD_COMMAND = hook_command(GUARD_FILE)
-OLD_GUARD_COMMANDS = ('python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-default-branch.py"',)
 GUARD_HOOK = {
     "matcher": GUARD_MATCHER,
     "hooks": [
@@ -96,6 +120,14 @@ STOP_HOOK = {
     "hooks": [{"type": "command", "command": STOP_COMMAND, "timeout": 180,
                "statusMessage": "Running the Stop checks"}],
 }
+# Commands earlier kits wired, and what each becomes: the old layout's paths, and before that a
+# guard command that blocked every call when its script was missing.
+OLD_COMMANDS = {
+    'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-default-branch.py"': GUARD_COMMAND,
+    hook_command(OLD_GUARD_FILE): GUARD_COMMAND,
+    hook_command(OLD_STOP_FILE, "baseline"): BASELINE_COMMAND,
+    hook_command(OLD_STOP_FILE, "stop"): STOP_COMMAND,
+}
 
 
 def sha(data: bytes) -> str:
@@ -117,8 +149,14 @@ def kit_version() -> str:
         return "unknown"
 
 
-def entries_for(level: str) -> list[dict]:
-    return [e for e in manifest() if level in e["levels"]]
+def entries_for(level: str, legacy: bool = False) -> list[dict]:
+    """The manifest's entries at this level. The stubs at the old layout's script paths (`legacy`)
+    belong only in repositories that were moved from the old layout."""
+    return [e for e in manifest() if level in e["levels"] and (legacy or not e.get("legacy"))]
+
+
+def wanted(lock: dict) -> list[dict]:
+    return entries_for(lock["level"], bool(lock.get("legacy")))
 
 
 def source(entry: dict) -> Path:
@@ -132,7 +170,7 @@ def seed_bytes(entry: dict) -> bytes:
 def read_lock(target: Path) -> dict:
     path = lock_path(target)
     if not path.exists():
-        sys.exit(f"{target} has no {LOCK}; run `workflow-kit init` first.")
+        sys.exit(f"{target} has no {LOCK} (or {OLD_LOCK}); run `workflow-kit init` first.")
     try:
         lock = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -140,12 +178,109 @@ def read_lock(target: Path) -> dict:
     if not isinstance(lock, dict):
         sys.exit(f"{path} is not a JSON object; fix or restore it from git, then retry.")
     lock.setdefault("excluded", [])
+    lock.setdefault("files", {})
     return lock
 
 
-def write_lock(target: Path, lock: dict) -> None:
+def write_lock(target: Path, lock: dict, new_layout: bool = False) -> None:
+    """Write the lock where the repository keeps it. With new_layout (init, and sync, which moves a
+    repository), write it at the new path and remove the old layout's lock."""
     lock["excluded"] = sorted(set(lock.get("excluded", [])))
-    lock_path(target).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if not lock.get("moved"):
+        lock.pop("moved", None)
+    path = target / (LOCK if new_layout or not old_layout(target) else OLD_LOCK)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if path == target / LOCK and (target / OLD_LOCK).exists():
+        (target / OLD_LOCK).unlink()
+
+
+def move_layout(target: Path, lock: dict, apply: bool) -> tuple[list[str], list[str], set[str]]:
+    """Move a repository from the old layout (.claude/) to .agent-workflow/, changing `lock` in
+    place. Returns (notes, refusals, removed paths); with refusals nothing is moved or changed.
+
+    - An edited copy of a script that reads the config must already read the new config path, or
+      nothing moves: the edited copy stays at its old path, and switching it to default settings
+      without a word is worse than not moving.
+    - An unedited managed file is removed from its old path; its lock entry moves to the new path,
+      where the sync that follows writes the kit's current copy.
+    - An edited one stays where it is, recorded under "moved" so each sync reports it until the
+      repository merges it into the new file and deletes it.
+    - A file excluded at its old path stays excluded at both paths, so no stub is written for it.
+    - The seeded config moves as it is, unless the new one already exists.
+    - "legacy" marks the lock, so the stubs at the old script paths are written and kept.
+    """
+    files, excluded = lock["files"], set(lock["excluded"])
+    refusals = []
+    for old in READS_CONFIG:
+        path = target / old
+        if old in excluded or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if sha(data) != files.get(old) and b".agent-workflow" not in data:
+            refusals.append(old)
+    if refusals:
+        return [], refusals, set()
+    verb = "moved    " if apply else "would move"
+    notes, removed = [], set()
+    moved = lock.setdefault("moved", {})
+    for old, new in MOVED.items():
+        if old in excluded:
+            lock["excluded"].append(new)
+            continue
+        path = target / old
+        recorded = files.pop(old, None)
+        if not path.is_file():
+            if recorded is not None:
+                files[new] = recorded
+        elif recorded is not None and sha(path.read_bytes()) == recorded:
+            if apply:
+                path.unlink()
+            removed.add(old)
+            files[new] = recorded
+            notes.append(f"{verb} {old} -> {new}")
+        else:
+            moved[old] = new
+            notes.append(f"kept      {old} (edited here); the kit's copy goes to {new}")
+    old_cfg, new_cfg = target / OLD_CONFIG, target / CONFIG
+    if old_cfg.is_file() and new_cfg.exists():
+        notes.append(f"NOTE      {OLD_CONFIG} and {CONFIG} both exist, and the kit reads {CONFIG}: "
+                     f"move anything you still need into it, then delete {OLD_CONFIG}")
+    elif old_cfg.is_file():
+        if apply:
+            new_cfg.parent.mkdir(parents=True, exist_ok=True)
+            old_cfg.rename(new_cfg)
+        removed.add(OLD_CONFIG)
+        notes.append(f"{verb} {OLD_CONFIG} -> {CONFIG} (seeded, moved as it is)")
+    lock["legacy"] = True
+    return notes, [], removed
+
+
+def refuse_move(target: Path, refusals: list[str]) -> int:
+    for old in refusals:
+        new = MOVED[old]
+        print(f"REVIEW    {old} is edited here and doesn't read the new config path, "
+              f"{CONFIG}. Merge the kit's current copy (the diff below) into it, then run "
+              "`workflow-kit sync --apply` again.")
+        local = (target / old).read_text(encoding="utf-8").splitlines(keepends=True)
+        kit = (KIT / "files" / new).read_text(encoding="utf-8").splitlines(keepends=True)
+        sys.stdout.writelines(difflib.unified_diff(local, kit, f"repo/{old}", f"kit/{new}"))
+    print(f"Nothing was moved: {len(refusals)} edited script(s) must read {CONFIG} first.")
+    return 1
+
+
+def old_path_lines(target: Path, skip: set[str]) -> list[str]:
+    """Tracked lines, outside the kit's own files, that still name a path of the old layout."""
+    patterns = [arg for path in OLD_PATHS for arg in ("-e", path)]
+    try:
+        out = subprocess.run(["git", "-C", str(target), "grep", "-n", "-I", "-F", *patterns, "--", "."],
+                             capture_output=True, text=True, timeout=60)
+    except Exception:
+        return []
+    if out.returncode not in (0, 1):
+        return []
+    lines = [line for line in out.stdout.splitlines() if line.split(":", 1)[0] not in skip]
+    return [line if len(line) <= 200 else line[:197] + "..." for line in lines]
 
 
 def load_settings(target: Path) -> dict:
@@ -165,8 +300,9 @@ def load_settings(target: Path) -> dict:
 # rules win over any allow at any scope, so these are kept few and unambiguous. Prefix matching is
 # a speed bump, not a boundary (`git push origin +main` is not caught): the remote's branch
 # protection and the sandbox are. A repository opts out of one by listing it under
-# "permissions_deny_opt_out" in .claude/workflow.json. The env-file rules name the files that hold
-# real values; a wider `.env.*` would also hide the tracked templates (.env.example) agents edit.
+# "permissions_deny_opt_out" in .agent-workflow/config.json. The env-file rules name the files that
+# hold real values; a wider `.env.*` would also hide the tracked templates (.env.example) agents
+# edit.
 DENY_RULES = [
     "Bash(git push --force)",
     "Bash(git push --force *)",
@@ -185,6 +321,10 @@ DENY_RULES = [
 RETIRED_DENY_RULES = {
     "Read(**/.env.*)": "it also hid tracked templates such as .env.example",
 }
+
+# Edits to the kit's own folder ask first, as edits in .claude/ do: its config holds the Stop
+# checks, which are shell commands a hook runs. The same opt-out list applies.
+ASK_RULES = ["Edit(**/.agent-workflow/**)"]
 
 
 def deny_opt_out(target: Path) -> list:
@@ -217,7 +357,7 @@ def _left_wired(groups: list, script: str) -> bool:
 
 def _wire_stop_checks(hooks: dict, excluded: set, notes: list) -> None:
     pre, stop = hooks.setdefault("PreToolUse", []), hooks.setdefault("Stop", [])
-    if STOP_FILE in excluded:
+    if {STOP_FILE, OLD_STOP_FILE} & excluded:
         if _unwire(pre, {BASELINE_COMMAND}) | _unwire(stop, {STOP_COMMAND}):
             notes.append("merged   .claude/settings.json (Stop checks unwired: the repo excluded them)")
         if _left_wired(pre + stop, "stop-checks.py"):
@@ -238,15 +378,18 @@ def _wire_stop_checks(hooks: dict, excluded: set, notes: list) -> None:
 def merge_settings(target: Path, settings: dict, write: bool = True, excluded=()) -> list:
     """Bring .claude/settings.json up to the kit's baseline, keeping everything already there.
 
+    - Moves every command an earlier kit wired (OLD_COMMANDS) to today's: the old layout's paths
+      become .agent-workflow/hooks/, and the oldest guard command gets the form that exits 0 when
+      the script is missing.
     - Wires the branch-guard hook when it is missing, and widens a matcher an earlier kit wrote
       (file tools only) to include Bash, so the guard also sees `git commit` and `git push`. A
-      matcher the repository wrote itself is left alone and reported. An older guard command is
-      moved to the form that exits 0 when the script is missing.
+      matcher or command the repository wrote itself is left alone and reported.
     - Wires the Stop checks (a PreToolUse baseline and a Stop hook) the same way.
     - A hook the repository excluded in the lock is never wired, and the kit's own entry for it
       is removed, since a wired hook whose script is gone must not block.
-    - Adds any of DENY_RULES the repository has neither nor opted out of, and removes the rules
-      in RETIRED_DENY_RULES that an earlier kit added. No other rule is ever removed.
+    - Adds any of DENY_RULES and ASK_RULES the repository has neither nor opted out of, and
+      removes the rules in RETIRED_DENY_RULES that an earlier kit added. No other rule is ever
+      removed.
 
     Returns one note per change ("merged ..."), "kept ..." when nothing changed, or "REVIEW ...".
     With write=False nothing is written and changes read "would merge ...".
@@ -255,13 +398,21 @@ def merge_settings(target: Path, settings: dict, write: bool = True, excluded=()
     excluded = set(excluded)
     hooks = settings.setdefault("hooks", {})
     pre = hooks.setdefault("PreToolUse", [])
-    for h in (h for g in pre for h in g.get("hooks", [])):
-        if h.get("command") in OLD_GUARD_COMMANDS:
-            h["command"] = GUARD_COMMAND
-            notes.append("merged   .claude/settings.json (branch guard now exits 0 when its script is missing)")
+    names = {GUARD_COMMAND: "branch guard", BASELINE_COMMAND: "Stop checks' baseline",
+             STOP_COMMAND: "Stop check"}
+    for groups_of_event in hooks.values():
+        if not isinstance(groups_of_event, list):
+            continue
+        for h in (h for g in groups_of_event if isinstance(g, dict) for h in g.get("hooks", [])):
+            new = OLD_COMMANDS.get(h.get("command"))
+            if new:
+                h["command"] = new
+                notes.append(f"merged   .claude/settings.json ({names[new]} hook now runs the kit's "
+                             "current command, from .agent-workflow/hooks/)")
     groups = [g for g in pre
               if any("guard-default-branch.py" in h.get("command", "") for h in g.get("hooks", []))]
-    if GUARD_FILE in excluded:
+    guard_excluded = bool({GUARD_FILE, OLD_GUARD_FILE} & excluded)
+    if guard_excluded:
         if _unwire(pre, {GUARD_COMMAND}):
             notes.append("merged   .claude/settings.json (branch guard unwired: the repo excluded it)")
         if _left_wired(pre, "guard-default-branch.py"):
@@ -286,6 +437,10 @@ def merge_settings(target: Path, settings: dict, write: bool = True, excluded=()
     else:
         notes.append("REVIEW    .claude/settings.json: the branch guard's matcher was changed here; add "
                      "Bash to it by hand so the guard sees `git commit` and `git push`")
+    if groups and not guard_excluded and not any(
+            h.get("command") == GUARD_COMMAND for g in groups for h in g.get("hooks", [])):
+        notes.append("REVIEW    .claude/settings.json: the branch guard's hook command was changed here; "
+                     f"compare it with the kit's by hand: {GUARD_COMMAND}")
     _wire_stop_checks(hooks, excluded, notes)
     for event in ("PreToolUse", "Stop"):
         if hooks.get(event) == []:
@@ -302,6 +457,11 @@ def merge_settings(target: Path, settings: dict, write: bool = True, excluded=()
     if missing:
         settings.setdefault("permissions", {}).setdefault("deny", []).extend(missing)
         notes.append(f"merged   .claude/settings.json (deny rules added: {', '.join(missing)})")
+    asks = settings.get("permissions", {}).get("ask", [])
+    missing = [r for r in ASK_RULES if r not in asks and r not in skip]
+    if missing:
+        settings.setdefault("permissions", {}).setdefault("ask", []).extend(missing)
+        notes.append(f"merged   .claude/settings.json (ask rules added: {', '.join(missing)})")
 
     changed = any(n.startswith("merged") for n in notes)
     if not changed:
@@ -322,9 +482,9 @@ def write_managed(dest: Path, entry: dict, data: bytes) -> None:
 
 
 def cmd_init(target: Path, level: str, force: bool) -> int:
-    if (target / NEW_LOCK).exists():
-        print(f"{target} has {NEW_LOCK}, the newer layout, which this kit version doesn't write; "
-              "use a kit version that does, or `sync` to update.")
+    if old_layout(target):
+        print(f"{target} has {OLD_LOCK}, the old layout; `workflow-kit sync --apply` moves it to "
+              f"{LOCK}. init doesn't, even with --force.")
         return 1
     if lock_path(target).exists() and not force:
         print(f"{target} already has {LOCK}; use `sync` to update, or --force to re-run init.")
@@ -354,27 +514,31 @@ def cmd_init(target: Path, level: str, force: bool) -> int:
         print(f"wrote    {entry['target']}")
     for note in merge_settings(target, settings):
         print(note)
-    write_lock(target, lock)
+    write_lock(target, lock, new_layout=True)
     print(f"wrote    {LOCK} (kit {lock['kit']}, level {level})")
     return 1 if conflicts else 0
 
 
-def classify(target: Path, lock: dict) -> list[tuple[str, str, dict | None]]:
-    """(state, path, entry) for every managed file at the repo's level, plus orphans."""
+def classify(target: Path, lock: dict, gone=frozenset()) -> list[tuple[str, str, dict | None]]:
+    """(state, path, entry) for every managed file at the repo's level, plus orphans and edited
+    copies the move left at their old paths. Paths in `gone` count as absent (a dry-run move)."""
     rows: list[tuple[str, str, dict | None]] = []
-    wanted = set()
-    for entry in entries_for(lock["level"]):
+    want: dict[str, dict] = {}
+    moved = lock.get("moved") or {}
+    for entry in wanted(lock):
         if entry["mode"] != "managed":
             continue
         path = entry["target"]
-        wanted.add(path)
+        want[path] = entry
         if path in lock["excluded"]:
             rows.append(("excluded", path, entry))
+            continue
+        if path in moved:  # an edited copy from before the move still sits here (row below)
             continue
         kit_hash = sha(source(entry).read_bytes())
         dest = target / path
         copied = lock["files"].get(path)
-        if not dest.exists():
+        if not dest.exists() or path in gone:
             state = "missing" if copied else "new in kit"
         else:
             local_hash = sha(dest.read_bytes())
@@ -389,7 +553,10 @@ def classify(target: Path, lock: dict) -> list[tuple[str, str, dict | None]]:
             else:
                 state = "kit updated"
         rows.append((state, path, entry))
-    for path in sorted(set(lock["files"]) - wanted):
+    for old, new in sorted(moved.items()):
+        if new in want:
+            rows.append(("moved, edited", old, want[new]))
+    for path in sorted(set(lock["files"]) - set(want)):
         rows.append(("left the kit", path, None))
     return rows
 
@@ -397,7 +564,15 @@ def classify(target: Path, lock: dict) -> list[tuple[str, str, dict | None]]:
 def cmd_status(target: Path) -> int:
     lock = read_lock(target)
     print(f"level {lock['level']}; last copied from kit {lock['kit']}; kit now {kit_version()}")
-    for state, path, _ in classify(target, lock):
+    gone: set[str] = set()
+    if old_layout(target):
+        print(f"layout    old ({OLD_LOCK}): `workflow-kit sync --apply` moves it to .agent-workflow/")
+        _, refusals, gone = move_layout(target, lock, apply=False)
+        for old in refusals:
+            print(f"{'blocks the move':13} {old} (edited, and doesn't read {CONFIG})")
+        if refusals:
+            return 0
+    for state, path, _ in classify(target, lock, gone):
         print(f"{state:13} {path}")
     return 0
 
@@ -427,6 +602,13 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
         sys.exit("sync never removes files: to go down a level, delete them and edit the lock by hand.")
     upgraded = bool(level) and level != lock["level"]
     settings = load_settings(target)  # validate before writing anything
+    gone: set[str] = set()
+    if old_layout(target):
+        notes, refusals, gone = move_layout(target, lock, apply)
+        if refusals:
+            return refuse_move(target, refusals)
+        for note in notes:
+            print(note)
     if upgraded:
         lock["level"] = level
     pending = reviews = 0
@@ -442,7 +624,10 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
             else:
                 print(f"would seed {entry['target']}")
                 pending += 1
-    for state, path, entry in classify(target, lock):
+    moved = lock.get("moved") or {}
+    for old in [old for old in moved if not (target / old).exists()]:
+        del moved[old]  # merged into the new file and deleted: the stub, if any, comes back below
+    for state, path, entry in classify(target, lock, gone):
         dest = target / path
         if state in ("kit updated", "new in kit", "missing"):
             data = source(entry).read_bytes()
@@ -453,13 +638,19 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
             else:
                 print(f"would update {path} ({state})")
                 pending += 1
-        elif state in ("both changed", "untracked"):
+        elif state in ("both changed", "untracked", "moved, edited"):
             data = source(entry).read_bytes()
-            print(f"REVIEW    {path} ({state}): the repo's copy differs from the kit's. Merge the "
-                  f"kit's changes in by hand (or keep yours), then `workflow-kit resolve {path}`")
+            kit_path = entry["target"]
+            if state == "moved, edited":
+                print(f"REVIEW    {path} (changed in both): the kit moved it to {kit_path}, but this "
+                      f"copy was edited here. Merge your changes into {kit_path}, delete {path}, then "
+                      f"`workflow-kit resolve {kit_path}`")
+            else:
+                print(f"REVIEW    {path} ({state}): the repo's copy differs from the kit's. Merge the "
+                      f"kit's changes in by hand (or keep yours), then `workflow-kit resolve {path}`")
             local = dest.read_text(encoding="utf-8").splitlines(keepends=True)
             kit = data.decode("utf-8").splitlines(keepends=True)
-            sys.stdout.writelines(difflib.unified_diff(local, kit, f"repo/{path}", f"kit/{path}"))
+            sys.stdout.writelines(difflib.unified_diff(local, kit, f"repo/{path}", f"kit/{kit_path}"))
             reviews += 1
         elif state == "edited here":
             print(f"kept      {path} (edited in this repo; the kit has not changed it since)")
@@ -471,23 +662,35 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
     if apply:
         if not reviews:
             lock["kit"] = kit_version()
-        write_lock(target, lock)
-        for note in merge_settings(target, settings, excluded=lock["excluded"]):
+        write_lock(target, lock, new_layout=True)
+        notes = merge_settings(target, settings, excluded=lock["excluded"])
+        for note in notes:
             if upgraded or not note.startswith("kept"):
                 print(note)
         if upgraded:
             print(f"NOTE      CLAUDE.md is the repo's own, so it was not replaced: bring in what the "
                   f"{lock['level']} level adds (see the init skill's \"Moving up to full\").")
     else:
-        for note in merge_settings(target, json.loads(json.dumps(settings)), write=False,
-                                   excluded=lock["excluded"]):
+        notes = merge_settings(target, json.loads(json.dumps(settings)), write=False,
+                               excluded=lock["excluded"])
+        for note in notes:
             if not note.startswith("kept"):
                 print(note)
                 pending += note.startswith("would")
         if pending:
             print("dry run: nothing written; re-run with --apply")
+    reviews += sum(note.startswith("REVIEW") for note in notes)  # a hook the kit can't rewire
+    skip = {e["target"] for e in wanted(lock) if e["mode"] == "managed"} | set(moved) | gone | {OLD_LOCK}
+    lines = old_path_lines(target, skip)
+    if lines:
+        print("NOTE      these tracked lines still name a path from the kit's old layout. Point them at "
+              ".agent-workflow/; until then the stubs keep the three old script paths working:")
+        for line in lines[:50]:
+            print(f"OLD PATH  {line}")
+        if len(lines) > 50:
+            print(f"OLD PATH  ... and {len(lines) - 50} more: `git grep -n -F <old path>` lists them")
     if reviews:
-        print(f"{reviews} file(s) need review before the repo is current with the kit.")
+        print(f"{reviews} item(s) need review before the repo is current with the kit.")
     stale = stale_workspace_guard(hooks_dir) if apply and hooks_dir else ""
     if stale:
         print(stale)
@@ -496,8 +699,11 @@ def cmd_sync(target: Path, apply: bool, level: str | None, hooks_dir: Path | Non
 
 def cmd_resolve(target: Path, paths: list[str]) -> int:
     """Record that the repo has taken the kit's current version into its copy (or chosen not to)."""
+    if old_layout(target):
+        sys.exit(f"{target} is still in the old layout: run `workflow-kit sync --apply` first, "
+                 "which moves it, then resolve.")
     lock = read_lock(target)
-    managed = {e["target"]: e for e in entries_for(lock["level"]) if e["mode"] == "managed"}
+    managed = {e["target"]: e for e in wanted(lock) if e["mode"] == "managed"}
     for path in paths:
         if path not in managed:
             sys.exit(f"{path} is not a managed file at level {lock['level']}.")
@@ -516,7 +722,7 @@ def cmd_exclude(target: Path, paths: list[str]) -> int:
         lock["excluded"].append(path)
         lock["files"].pop(path, None)
         print(f"excluded  {path}: sync will leave it alone (delete it yourself if unwanted)")
-        if path in (GUARD_FILE, STOP_FILE):
+        if path in (GUARD_FILE, STOP_FILE, OLD_GUARD_FILE, OLD_STOP_FILE):
             print(f"NOTE      run `workflow-kit sync --apply` to remove the kit's wiring for it from {SETTINGS}")
     write_lock(target, lock)
     return 0

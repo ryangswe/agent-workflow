@@ -34,7 +34,7 @@ never by author name, and say so.
 1. **Typecheck / lint**, if the project has one.
 2. **Tests**: the full suite.
 3. **Build**, if the project has a build step.
-4. **Workflow check**: `python3 .claude/workflow/check.py` (instructions budget, skills, rules,
+4. **Workflow check**: `python3 .agent-workflow/check.py` (instructions budget, skills, rules,
    decisions, plans).
 
 If any stage fails, stop and report it with its check record (below). Do not move to the next
