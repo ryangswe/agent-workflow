@@ -211,8 +211,12 @@ Before anything moves, every script learns to find the new paths and to fall bac
   exists.
 
 The owner then reinstalls the workspace guard. From then on, a repository can be in either layout
-without losing a guard or a check. This also covers an edited script that a repository keeps at
-the old path. It still finds the config after the config has moved.
+without losing a guard or a check.
+
+The branch guard finds its repository from its own location, three folders up. That holds at both
+the old and the new path. So its bytes don't change again when it moves in pull request 3, and a
+test pins that. The workspace guard copy installed after pull request 2 therefore stays current
+through the move. Only pull request 4 changes the guard again.
 
 #### Then the move (pull request 3)
 
@@ -222,11 +226,15 @@ The first `sync` with the new kit moves a repository's files as follows.
   path, so an excluded hook stays excluded and isn't wired again.
 - **The opt-outs.** It reads `permissions_deny_opt_out` from whichever config exists, before
   merging the deny rules, so opted-out rules don't come back. That also holds in a dry run.
+- **No move while a script is edited.** The four scripts that read the config (the guard, the Stop
+  checks, `check.py` and `gc.py`) must match pull request 2's kit before anything moves. If one is
+  edited, `sync --apply` moves nothing, exits non-zero and says which script to merge. An edited
+  copy made before pull request 2 can't read the new config path, so moving the config past it
+  would switch it to default settings without a word.
 - **Unedited managed files** move to their new paths.
-- **An edited managed file is not moved.** `sync` writes the kit's version at the new path, leaves
-  the edited one where it is, and reports both, with a diff, as "changed in both". The user merges
-  the edit by hand and runs `resolve`, as today. Until then, the edited copy at the old path is
-  not wired.
+- **An edited checklist or rule is not moved.** `sync` writes the kit's version at the new path,
+  leaves the edited one where it is, and reports both, with a diff, as "changed in both". The user
+  merges the edit into the new file, deletes the old one, and runs `resolve` on the new path.
 - **The seeded config** moves as it is. That is a one-time exception to the rule that `sync` never
   touches seeds. If both paths already exist, `sync` keeps the new one and reports the old one.
 - **The hook wiring.** `merge_settings()` gets old-command lists for all three wired commands: the
@@ -238,7 +246,8 @@ The first `sync` with the new kit moves a repository's files as follows.
   Each finds the new script from its own location, passes on its arguments and stdin, and exits
   with that script's exit code. A session that started before the move, a customised hook command
   and a CI job that still calls the old path all keep working. The stubs are written only into
-  repositories whose lock had the old paths, never into new ones.
+  repositories whose lock had the old paths, never into new ones. Each stub's own lock entry is
+  marked `legacy`, so later syncs keep it without needing the old lock.
 - **Old paths in the repository's own files.** `sync` lists every tracked line that still names an
   old path. That covers the CI files, the seeded files (`CLAUDE.md`, `docs/decisions.md`,
   `docs/decisions/process.md` and `docs/plans/README.md`), allow rules and `stop_checks` commands.
@@ -409,9 +418,11 @@ owner's private records:
   own tools that read the kit's layout are ready for it, and the Agentic workflow lead has
   confirmed both.
 - **The workspace guard can be out of date.** It is a copy that only the owner can reinstall.
-  Pull request 2 makes it read both layouts before anything moves. After pull requests 2 and 4,
-  `sync --apply` runs the existing out-of-date check and exits non-zero while the installed copy is
-  out of date.
+  Pull request 2 makes it read both layouts before anything moves. From pull request 2 on,
+  `sync --apply` finishes its writes and then runs the existing out-of-date check. While the
+  installed copy differs from the kit's guard, it exits non-zero, with a message that names the
+  kit commit the copy should match. The owner reinstalls only from merged kit commits, never from a
+  branch.
 - **A wrong Antigravity tool name hangs a subagent.** T1 records every tool name, and a test pins
   the renderer to that list.
 - **Antigravity's shared rules budget.** At their byte budgets, the index, the instructions and the
@@ -453,9 +464,11 @@ Recommendation: do the same in Antigravity.
 - **Depends on:** the owner's OK on the pre-run report below
 - **Before any run:** `agy` runs on the owner's machine with their own sign-in, and a run isn't
   confined to its folder. So no session runs `agy` until the owner has read and approved a pre-run
-  report. The report is built from settings, documentation and `agy --help` alone. This is the same
-  check the owner's separate review trial with Gemini needs, done once for both. Each point is
-  recorded with the setting or command that shows it:
+  report. The report is built from settings files and documentation. Before it uses `agy --help`, it
+  checks in the documentation that the command starts no probe or sign-in. It is one check for
+  every use of `agy` on that machine. The report and its details stay in the owner's private
+  records, and the public log says only when the owner approved it. Each point is recorded with the
+  setting or command that shows it:
   - which folders an `agy -p` run can read and write outside its working folder, and whether it can
     run commands without asking;
   - which extensions and MCP servers load in a headless run, and whether they can be turned off
@@ -476,10 +489,12 @@ Recommendation: do the same in Antigravity.
   - whether hooks run in headless runs (`agy -p`) and for subagents' tool calls;
   - whether a `trigger: always_on` rule and an `@[label](path)` include load;
   - where Antigravity puts worktrees, if anywhere;
-  - whether there is a project-level permission deny list.
+  - whether there is a project-level permission deny list;
+  - what a hook's `ask` answer does in a headless `agy -p` run.
 
-  In Claude Code, it also records whether an edit in `.claude/` asks first, and in which permission
-  modes.
+  In Claude Code, it also records whether an edit in `.claude/` asks first, in which permission
+  modes, and what an `ask` rule does in a headless (`claude -p`) session. The README says what
+  `ask` does in unattended runs of both tools.
 - **Success criteria:**
   - Each fact is recorded in the plan's log, with the command that showed it.
 - **Verification:**
@@ -541,8 +556,10 @@ Recommendation: do the same in Antigravity.
   workspace guard read the new config and lock paths, with a fallback to the old ones, as §1 says.
   Fix the hard-coded paths in `cmd_check` and in the workspace guard's exclusion check.
 - **Success criteria:**
-  - Each script behaves the same in a repository with the old layout and with the new layout, and
-    in one with the old scripts and the new config.
+  - Each script behaves the same in a repository with the old layout and in one with the new
+    layout.
+  - From now on, `sync --apply` exits non-zero after its writes while an installed workspace guard
+    differs from the kit's, and names the kit commit it should match.
   - The workspace guard guards a repository in either layout, and passes one that excludes it in
     either.
 - **Verification:**
@@ -564,7 +581,7 @@ T3 and T4 are pull request 2.
     seeded config move, the old-command lists for all three hook commands, the non-zero exit on a
     hook `REVIEW`, the `legacy` stubs, the old-path listing, and the `ask` rules for edits under
     `.agent-workflow/`.
-  - Make `sync --apply` exit non-zero while an installed workspace guard is out of date.
+  - Point `install-workspace-guard` at the guard's new path in the kit.
 - **Success criteria:**
   - A test repository made by today's kit syncs to the new layout. Its own setup includes:
     - one edited hook script;
@@ -584,6 +601,10 @@ T3 and T4 are pull request 2.
   - A repository made by the new kit gets no stubs.
   - A second `sync --apply` changes nothing.
   - Both hooks still find their repository from `.agent-workflow/hooks/`.
+  - The guard's bytes are the same as in pull request 2, so `check-workspace-guard` still reports
+    the copy installed after pull request 2 as current.
+  - A repository with an edited hook script or `check.py` moves nothing and exits non-zero, naming
+    the script.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
   - A dry run on a copy of one real kit repository, summarised in the log
@@ -670,12 +691,12 @@ T5 to T7 are pull request 3.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
 
-### T10 — The workspace guard, again
+### T10 — The workspace guard, after pull request 4 merges
 
 - **Status:** Pending
-- **Depends on:** T9
-- **Objective:** Make sure the workspace guard copy installed from pull request 4 matches the
-  changed guard script. `sync` tells the user to reinstall it.
+- **Depends on:** pull request 4 merged
+- **Objective:** The owner reinstalls the workspace guard from the merged kit, because pull
+  request 4 changes the guard script. `sync` says so, with the expected kit commit.
 - **Success criteria:**
   - After the reinstall, `check-workspace-guard` reports it current.
 - **Verification:**
@@ -684,7 +705,7 @@ T5 to T7 are pull request 3.
 ### T11 — Review, documentation and the live check (pull request 4)
 
 - **Status:** Pending
-- **Depends on:** T7, T8, T9, T10
+- **Depends on:** T7, T8, T9
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with
   `--tools antigravity` and one with `--tools claude,antigravity`.
