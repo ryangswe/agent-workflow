@@ -1592,6 +1592,123 @@ class ToolsTests(unittest.TestCase):
             own.close()
 
 
+class InstructionsTests(unittest.TestCase):
+    """One instructions file for every tool, and Antigravity's rules and skills
+    (docs/plans/2026-12-10-agent-workflow.md, T7)."""
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.p = self.repo.path
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def init(self, level: str, tools: str) -> None:
+        out = self.repo.kit("init", "--level", level, "--tools", tools)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def assert_check(self, code: int, needle: str = "") -> subprocess.CompletedProcess:
+        out = self.repo.check()
+        self.assertEqual(out.returncode, code, out.stdout)
+        self.assertIn(needle, out.stdout)
+        return out
+
+    def test_a_clean_repository_passes_for_each_set_of_tools(self) -> None:
+        for level in ("light", "full"):
+            for tools in ("claude", "antigravity", "claude,antigravity"):
+                with self.subTest(level=level, tools=tools):
+                    self.repo.close()
+                    self.repo = Repo()
+                    self.p = self.repo.path
+                    self.init(level, tools)
+                    self.assert_check(0)
+                    self.assertEqual((self.p / "AGENTS.md").exists(), "antigravity" in tools)
+                    self.assertEqual((self.p / "CLAUDE.md").exists(), "claude" in tools)
+                    self.assertEqual((self.p / ".agents").exists(), "antigravity" in tools)
+                    self.assertEqual((self.p / ".claude").exists(), "claude" in tools)
+
+    def test_with_both_tools_claude_md_imports_agents_md(self) -> None:
+        self.init("full", "claude,antigravity")
+        self.assertTrue((self.p / "CLAUDE.md").read_text().startswith("@AGENTS.md\n"))
+        rule = (self.p / ".agents/rules/unattended-agent-prs.md").read_text()
+        self.assertTrue(rule.startswith("---\ntrigger: always_on\n---\n"))
+        self.assertEqual(rule.split("---\n", 2)[2].lstrip("\n"),
+                         (self.p / ".claude/rules/unattended-agent-prs.md").read_text())
+        self.assertIn("@[decisions index](../../docs/decisions.md)",
+                      (self.p / ".agents/rules/workflow-decisions.md").read_text())
+        for skill in ("checkpoint", "handoff", "gc", "parallel-work"):
+            self.assertEqual((self.p / f".agents/skills/{skill}/SKILL.md").read_bytes(),
+                             (self.p / f".claude/skills/{skill}/SKILL.md").read_bytes())
+
+    def test_split_instructions_moves_the_text_and_lists_claude_lines(self) -> None:
+        self.init("full", "claude")
+        original = (self.p / "CLAUDE.md").read_text()
+        out = self.repo.kit("sync", "--apply", "--add-tool", "antigravity")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assert_check(1, "first line must be `@AGENTS.md`")
+        dry = self.repo.kit("split-instructions")
+        self.assertIn("would move CLAUDE.md -> AGENTS.md", dry.stdout)
+        self.assertFalse((self.p / "AGENTS.md").exists())
+        out = self.repo.kit("split-instructions", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual((self.p / "AGENTS.md").read_text(), original)
+        self.assertTrue((self.p / "CLAUDE.md").read_text().startswith("@AGENTS.md\n"))
+        self.assertIn("AGENTS.md:", out.stdout)
+        self.assertIn("Opus", out.stdout)
+        self.assert_check(0)
+
+    def test_split_instructions_refuses_when_agents_md_exists(self) -> None:
+        self.init("light", "claude")
+        (self.p / "AGENTS.md").write_text("# Someone else's\n")
+        before = (self.p / "CLAUDE.md").read_bytes()
+        out = self.repo.kit("split-instructions", "--apply")
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual((self.p / "CLAUDE.md").read_bytes(), before)
+        self.assertEqual((self.p / "AGENTS.md").read_text(), "# Someone else's\n")
+
+    def test_a_claude_only_repository_ignores_an_unrelated_agents_md(self) -> None:
+        self.init("light", "claude")
+        (self.p / "AGENTS.md").write_text("# For another tool\n" + "x" * 30000 + "\n")
+        self.assert_check(0)
+
+    def test_drifted_skill_copies_fail(self) -> None:
+        self.init("light", "claude,antigravity")
+        with open(self.p / ".agents/skills/handoff/SKILL.md", "a") as f:
+            f.write("\nA local change in one copy only.\n")
+        self.assert_check(1, "handoff: the copies in .claude/skills/ and .agents/skills/ differ")
+
+    def test_a_file_over_antigravitys_cut_after_its_includes_fails(self) -> None:
+        self.init("light", "antigravity")
+        (self.p / "docs/big.md").write_text("x" * 25000 + "\n")
+        with open(self.p / "AGENTS.md", "a") as f:
+            f.write("\n@[big](docs/big.md)\n")
+        self.assert_check(1, "AGENTS.md: ")
+        (self.p / "docs/big.md").write_text("small\n")
+        self.assert_check(0)
+        (self.p / "docs/decisions.md").write_text("x" * 25000 + "\n")
+        self.assert_check(1, ".agents/rules/workflow-decisions.md: ")  # it includes the index
+
+    def test_an_include_of_a_missing_file_fails(self) -> None:
+        self.init("light", "antigravity")
+        with open(self.p / "AGENTS.md", "a") as f:
+            f.write("\n@[gone](docs/gone.md)\n")
+        self.assert_check(1, "includes `docs/gone.md`, which does not exist")
+
+    def test_an_antigravity_rule_needs_a_known_trigger(self) -> None:
+        self.init("light", "antigravity")
+        (self.p / ".agents/rules/mine.md").write_text("# No header\n")
+        self.assert_check(1, ".agents/rules/mine.md: needs a header with `trigger:`")
+        (self.p / ".agents/rules/mine.md").write_text("---\ntrigger: model_decision\n---\n# Mine\n")
+        self.assert_check(0)
+
+    def test_with_both_tools_the_two_files_share_one_budget(self) -> None:
+        self.init("light", "claude,antigravity")
+        cfg = self.p / ".agent-workflow/config.json"
+        size = (self.p / "CLAUDE.md").stat().st_size + (self.p / "AGENTS.md").stat().st_size
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "claude_md_max_bytes": size - 1}))
+        self.assert_check(1, "with AGENTS.md")
+
+
 class KitConsistencyTests(unittest.TestCase):
     def test_manifest_lists_every_kit_file_and_nothing_else(self) -> None:
         kit = PLUGIN / "kit"
@@ -1641,8 +1758,8 @@ class KitConsistencyTests(unittest.TestCase):
 
     def test_every_skill_installed_at_a_level_is_named_by_its_skeleton(self) -> None:
         entries = json.loads((PLUGIN / "kit/manifest.json").read_text())["files"]
-        for level in ("light", "full"):
-            text = (PLUGIN / f"kit/seeds/CLAUDE.{level}.md").read_text()
+        for level, name in (("light", "CLAUDE"), ("full", "CLAUDE"), ("light", "AGENTS"), ("full", "AGENTS")):
+            text = (PLUGIN / f"kit/seeds/{name}.{level}.md").read_text()
             for e in entries:
                 if level in e["levels"] and "/skills/" in e["target"]:
                     name = Path(e["target"]).parent.name

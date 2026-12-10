@@ -88,3 +88,35 @@ output from real repositories, and the owner's pre-run report stay in the owner'
     and the config, wired the hooks at their new paths, added the ask rule, wrote the three stubs,
     and listed 11 tracked lines that name old paths. The repository's own `check.py` then passed,
     and a second `sync --apply` exited 0 and changed nothing.
+- **Review of T5.** A fresh reviewer synced repositories made by three earlier kits and found two
+  major bugs, both now fixed and tested:
+  - `drop-stubs` could never succeed once the lock was committed, because the lock's own keys name
+    the old paths. The lock, dated plans and the decisions archive are no longer listed as OLD PATH
+    lines. Those are records, and rewriting them shouldn't block anything.
+  - A sync cut short partway left a repository half-moved, and the next run took the stubs for
+    edited scripts. Old files are now removed only after the new ones are written and before the
+    lock is, and a stub already at an old path counts as unedited.
+  - The smaller findings are fixed too:
+    - a dry run no longer lists hook commands it would rewrite, or seeds a config it would move;
+    - `drop-stubs` refuses when git can't list the lines;
+    - diffs of files that aren't UTF-8 no longer crash.
+  - **Kept as they are, and reported to the owner:**
+    - Stubs go to every moved repository, including one whose old lock lacked the Stop checks.
+      That stub is harmless.
+    - Every `REVIEW` note about a hook now exits non-zero, as the plan says. A repository that
+      deliberately keeps its own guard matcher or command gets exit 1 from every sync.
+  - A rerun on a fresh copy of the real repository, with the lock committed, listed six lines that
+    still name old paths, and none from the lock.
+- **T6, tools.** The lock's `tools` (a missing field means Claude Code alone), `init --tools`,
+  `sync --add-tool`, the tools in `status`, and manifest entries that name tools, are rendered, or
+  are a seed variant. Every command reads a kit file through `entry_bytes()`. `ToolsTests` covers
+  T6's criteria.
+- **T7, instructions, rules and skill copies.** These are built from Antigravity's documentation
+  (decision 6), and the owner's tests in T11 check them.
+  - New seeds: tool-neutral `AGENTS.md` seeds, and a short `CLAUDE.md` that imports them.
+  - Antigravity gets the always-on rule, rendered with a `trigger: always_on` header, the
+    decisions-index rule (`@[decisions index](../../docs/decisions.md)`) and copies of the skills.
+  - `split-instructions` is new.
+  - `check.py` gains these rules: the instruction files for each set of tools, Antigravity's
+    24,000-byte cut with includes expanded, identical skill copies, and known `trigger:` values.
+  - `InstructionsTests` covers T7's criteria. The suite ran OK.

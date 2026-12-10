@@ -583,7 +583,7 @@ T3 and T4 are pull request 2.
 
 ### T5 — The move
 
-- **Status:** Pending
+- **Status:** In review (pull request 3)
 - **Depends on:** T4 merged and the workspace guard reinstalled
 - **Objective:**
   - Move the kit's own files to their new paths in `kit/` and in the manifest.
@@ -626,7 +626,7 @@ T3 and T4 are pull request 2.
 The field names are final: the lock's `tools`, and the manifest's `tools`, `render`, `legacy` and
 `variant`. The owner's baseline report depends on them.
 
-- **Status:** Pending
+- **Status:** In review (pull request 3)
 - **Depends on:** T5
 - **Objective:**
   - Add `tools` to the lock and the manifest, with `entry_bytes()`, `render` entries and seed
@@ -645,8 +645,8 @@ The field names are final: the lock's `tools`, and the manifest's `tools`, `rend
 
 ### T7 — Instructions, rules and skill copies
 
-- **Status:** Pending
-- **Depends on:** T1, T6
+- **Status:** In review (pull request 3)
+- **Depends on:** T6, and Antigravity's documentation (decision 6)
 - **Objective:** Add the seed variants, `split-instructions`, the decisions-index rule, the copies
   of the always-on rule, the `.agents/skills/` copies and the new `check.py` rules.
 - **Success criteria:**

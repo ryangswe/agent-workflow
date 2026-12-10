@@ -145,6 +145,34 @@ wrote itself. **Seeded** files (`CLAUDE.md`, the decisions docs, `docs/plans/REA
 `.agent-workflow/config.json`) are written once and belong to the repository; `sync` never rewrites
 or restores them.
 
+## Where the kit's files live
+
+The kit's own files are in `.agent-workflow/`: the lock, the config, the two hooks, `check.py`,
+`gc.py` and the review checklists. Each agent tool's folder holds only what that tool must find
+there itself: `.claude/` for Claude Code, `.agents/` for Antigravity.
+
+**Moving from the older layout.** Kits before this one kept their files in `.claude/`. The first
+`workflow-kit sync --apply` with this kit moves them and rewires the hooks. It moves nothing while
+an edited guard, Stop-checks script or `check.py` can't read the new config path, and shows the
+diff to merge. An edited file stays at its old path and is reported until it is merged. Stubs at
+`.claude/hooks/guard-default-branch.py`, `.claude/hooks/stop-checks.py` and
+`.claude/workflow/check.py` keep old callers, such as a CI job, working. Sync lists every tracked
+line that still names an old path (`OLD PATH`). Once those are fixed, `workflow-kit drop-stubs`
+removes the stubs. Never `exclude` a stub: the workspace guard reads an excluded guard path as the
+repository opting out of the guard.
+
+**Tools.** The lock names the agent tools a repository uses: `init --tools claude,antigravity`, or
+`sync --apply --add-tool antigravity` later. A lock that names none means Claude Code alone. With
+Antigravity, `AGENTS.md` holds the instructions for every tool, and `CLAUDE.md` starts with
+`@AGENTS.md`. `workflow-kit split-instructions --apply` moves an existing `CLAUDE.md`'s text across
+once and lists the lines that concern Claude Code alone. Antigravity also gets the always-on rules
+in `.agents/rules/` and copies of the skills in `.agents/skills/`. `check.py` keeps the two skill
+copies identical, and it checks every file Antigravity loads against Antigravity's 24,000-byte cut.
+
+Antigravity support is not finished. Its agents and its hooks, which include the branch guard, the
+Stop checks and the deny baseline, come in the next change. Until then, nothing enforces the guard
+in an Antigravity session.
+
 ## Install the plugin (your machine)
 
 In Claude Code:
@@ -177,7 +205,8 @@ python3 /tmp/agent-workflow/plugins/workflow/bin/workflow-kit init --level light
 ```
 
 then follow `plugins/workflow/skills/init/SKILL.md` from step 4 (fill in `CLAUDE.md`, wire the
-check, commit). `status`, `sync [--apply] [--level full]`, `resolve` and `exclude` work the same way.
+check, commit). `status`, `sync [--apply] [--level full] [--add-tool TOOL]`, `resolve`, `exclude`,
+`drop-stubs` and `split-instructions [--apply]` work the same way.
 
 ## What gets checked
 
