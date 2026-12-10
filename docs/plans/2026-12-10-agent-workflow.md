@@ -1,6 +1,6 @@
 # agent-workflow: the kit for Antigravity as well as Claude Code
 
-- **Date:** 2026-12-10 (draft 5: the owner's choices applied, a fresh review of the folder move,
+- **Date:** 2026-12-10 (draft 6: the owner's choices applied, two fresh reviews of the folder move,
   and the Agentic workflow lead's review)
 - **Status:** Draft
 - **Branch:** `plan/multi-vendor`
