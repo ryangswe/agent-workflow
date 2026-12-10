@@ -1,13 +1,13 @@
 # agent-workflow: the kit for Antigravity as well as Claude Code
 
-- **Date:** 2026-12-10 (draft 4: the owner's choices applied to draft 3, which passed two fresh
-  reviews)
+- **Date:** 2026-12-10 (draft 5: the owner's choices applied, a fresh review of the folder move,
+  and the Agentic workflow lead's review)
 - **Status:** Draft
 - **Branch:** `plan/multi-vendor`
 - **Source:** the owner's request of 2026-12-10 to make the kit usable by agent tools other than
   Claude Code, and their answers to draft 3's choices on the same day.
-- **Owner time, total:** about 60 minutes. That covers the remaining choice, the live check in
-  Antigravity (T9), and the local folder move after the rename (T2).
+- **Owner time, total:** about 70 minutes. That covers the remaining choice, two reinstalls of the
+  workspace guard, the live check in Antigravity (T11), and the local folder move (T2).
 
 ## Goal
 
@@ -29,47 +29,54 @@ This plan does not build the following.
 - One session that hands tasks to workers from another vendor.
 - A skill that asks another model family for a review.
 - A user-level guard for Antigravity, the equivalent of `install-workspace-guard`. It changes the
-  user's machine and is a later step.
+  user's machine, so it is a later step.
 
 ## Decided by the owner on 2026-12-10
 
 1. Codex is not integrated.
 2. The repository and the project are renamed to `agent-workflow`, in place.
-3. The kit's own files leave `.claude/`, so that the kit works for tools that aren't Claude Code.
-   Only the files that a tool itself must find stay in that tool's folder.
+3. The kit's own files leave `.claude/`, so the kit works with tools other than Claude Code. Only
+   the files that a tool itself must find stay in that tool's folder.
 4. Open: see "The owner's remaining choice".
-5. The owner runs the live check (T9).
+5. The owner runs the live check (T11).
 
-The session that drafted this plan builds it. The Agentic workflow lead may take the kit over for
+The session that drafted this plan builds it. The Agentic workflow lead may take over the kit's
 maintenance later.
 
-## What each pull request changes for the seven existing repositories
+## The pull requests, and what each changes for the seven existing repositories
 
 Every repository today names only Claude Code.
 
-- **Pull request 1 (T2)** renames the repository. It changes nothing in the repositories, because
-  GitHub redirects the old name.
-- **Pull request 2 (T3 to T6)** changes four things on their next `sync`.
-  - The managed text names "the instructions file" rather than `CLAUDE.md`.
-  - The kit's own files move from `.claude/` to `.agent-workflow/`. `sync` moves them and rewires
-    the hook commands in `.claude/settings.json`. It leaves a stub at `.claude/workflow/check.py`
-    that runs the new check, so CI doesn't break.
-  - Each repository changes one line in its own CI file or `package.json` to call
-    `.agent-workflow/check.py`. `sync` prints that line. After that, the stub can be excluded.
-  - The user-level workspace guard needs `install-workspace-guard` again. `sync` says so.
-- **Pull request 3 (T7 to T9)** regenerates the five agent files from the new role sources, and a
-  test pins them byte-identical to the files after pull request 2. It changes both hook scripts,
-  with their behaviour in Claude Code unchanged.
+- **Pull request 1 (T2)** renames the repository. Nothing changes in the repositories, because
+  GitHub redirects the old name and none of their settings names the marketplace.
+- **Pull request 2 (T3, T4)** makes every kit script read both the old and the new layout, and
+  rewords the managed text so it names "the instructions file" rather than `CLAUDE.md`. Nothing
+  moves yet. After it merges, the owner reinstalls the workspace guard, which can then recognise a
+  kit repository in either layout. This ordering means no repository can lose the guard partway
+  through the move.
+- **Pull request 3 (T5 to T7)** moves the kit's own files to `.agent-workflow/` on each repository's
+  next `sync`, and adds the tools and the instructions, rule and skill handling. Stubs at the old
+  script paths keep every running session and CI job working. Each repository then has to:
+  - change one CI line, which `sync` prints;
+  - update its own files that still name old paths, which `sync` also lists.
+- **Pull request 4 (T8 to T11)** regenerates the five agent files from the new role sources, and a
+  test pins them byte-identical to the files after pull request 3. It changes both hook scripts,
+  with their behaviour in Claude Code unchanged. The owner reinstalls the workspace guard again.
 
 No repository gets an Antigravity file until it runs `sync --add-tool antigravity`.
 
 ## What exists today
 
 - `workflow-kit` copies files from `kit/files/` (managed) and `kit/seeds/` (seeded) into a
-  repository, by level. Every command reads a file's bytes through `source(entry)`, so each
-  manifest entry is one kit file. `sync` writes seeds only on a level upgrade. `merge_settings()`
-  wires the two hooks and the deny rules into `.claude/settings.json`. It already rewrites hook
-  commands that earlier kits wired.
+  repository, by level. `sync` never rewrites a seed and writes seeds only on a level upgrade.
+  Every command reads a file's bytes through `source(entry)`, so each manifest entry is one kit
+  file.
+- The lock's `files` and `excluded` lists are keyed by path. `merge_settings()` wires the hooks and
+  the deny rules into `.claude/settings.json`. It rewrites the guard's command only when it matches
+  one of `OLD_GUARD_COMMANDS` exactly. The Stop checks' two commands have no such list, so a changed
+  one only gets a `REVIEW` note, and `REVIEW` notes don't change `sync`'s exit code.
+- Every wired hook command starts with `[ -f <script> ] || exit 0`, so a hook whose script is
+  missing passes silently.
 - The kit's own files are all under `.claude/`:
   - the seeded config, `.claude/workflow.json`;
   - the lock, `.claude/workflow.lock.json`;
@@ -77,14 +84,21 @@ No repository gets an Antigravity file until it runs `sync --add-tool antigravit
   - the two hooks, in `.claude/hooks/`;
   - `.claude/review-checklists.md`;
   - the always-on rule, `.claude/rules/unattended-agent-prs.md`.
-- Outside this repository, the same paths are named by:
-  - the seven repositories' CI files (six workflow files and one `package.json`), which call
-    `python3 .claude/workflow/check.py`;
-  - the user-level workspace guard, which finds kit repositories by `.claude/workflow.lock.json`;
+- The guard (`_exempt_dirs`), the Stop checks (`load_checks`) and `check.py` (its config loader)
+  each hard-code `.claude/workflow.json`. `cmd_check` hard-codes `.claude/workflow/check.py`.
+  `check.py` fails when there is no `CLAUDE.md`. Both hooks find their repository three folders up
+  from their own path.
+- The user-level workspace guard is a copy of the branch guard. It recognises a kit repository only
+  by `.claude/workflow.lock.json`, and passes everything else.
+- Outside this repository, the old paths are also named by:
+  - the seven repositories' CI files, which call `python3 .claude/workflow/check.py`;
   - the owner's monthly baseline report.
+- Seeded files, such as each repository's `CLAUDE.md`, `docs/decisions.md` and
+  `docs/plans/README.md`, name the old paths too. So may a repository's own allow rules and its
+  `stop_checks` commands.
 - Both `CLAUDE.md` seeds load the decisions index with a Claude Code import,
-  `@docs/decisions.md`. The index has its own 20,000-byte budget, apart from `CLAUDE.md`'s
-  14,336 bytes.
+  `@docs/decisions.md`. The index has its own 20,000-byte budget, apart from `CLAUDE.md`'s 14,336
+  bytes.
 - The agents meant to be read-only in Claude Code (reviewer, planner, architect, Explore) hold
   `Bash`, so they are read-only by instruction.
 - The kit is standard-library Python 3.9 with no YAML parser. `check.py` has a small frontmatter
@@ -93,7 +107,7 @@ No repository gets an Antigravity file until it runs `sync --add-tool antigravit
 ## Antigravity's contract this plan relies on
 
 This was read on 2026-12-10 from antigravity.google/docs (customization discovery, rules, skills,
-subagents, hooks, the headless CLI, and the Claude Code migration page), with code.claude.com/docs
+subagents, hooks, the headless CLI and the Claude Code migration page), with code.claude.com/docs
 for the Claude Code side. A second reader re-checked the claims the plan rests on. Nothing has been
 run yet. T1 checks the points marked **(T1)** on a real machine.
 
@@ -128,6 +142,7 @@ run yet. T1 checks the points marked **(T1)** on a real machine.
 | Shell tool and command | `Bash`, `tool_input.command` | `run_command`, `toolCall.args.CommandLine` |
 | Edit tools and path | `Edit`/`Write`/`NotebookEdit`, `tool_input.file_path` | `write_file` and `edit_file`, `toolCall.args.Path` **(T1: any others; is `Path` absolute?)** |
 | Block | exit 2, reason on stderr | JSON on stdout with a required `decision`: `{"decision": "deny", "reason": …}` |
+| Ask the user | not used by the kit | `{"decision": "ask", …}` |
 | Keep working at Stop | exit 2 | `{"decision": "continue", "reason": …}` |
 | Loop flag at Stop | `stop_hook_active` | `continuationActive` |
 | Session id | `session_id` | `conversationId` |
@@ -153,7 +168,7 @@ Antigravity doesn't document these points **(T1)**:
       Antigravity's own input;
     - it put out three major versions in the three days before 2026-12-10.
 
-  rulesync's event and field tables are a useful cross-check for T7 and T8.
+  rulesync's event and field tables are a useful cross-check for T8 and T9.
 
 ### 1. The kit's own folder
 
@@ -181,25 +196,63 @@ A tool's folder keeps only what that tool itself must find.
 Claude Code's worktrees stay in `.claude/worktrees/`, where Claude Code makes them. The guard and
 `gc.py` keep knowing that folder, and learn Antigravity's if T1 finds that it uses one.
 
-**The move for existing repositories.** The first `sync` with the new kit does the following.
-
-- It reads the old lock when there is no new one.
-- It moves each kit file to its new path. A file edited in the repository is moved with its edits
-  and reported, never overwritten.
-- It moves the seeded config file as it is.
-- It rewires the hook commands in `.claude/settings.json`, as it already does for commands that
-  earlier kits wired.
-- It leaves a managed stub at `.claude/workflow/check.py`, which runs `.agent-workflow/check.py`
-  and prints a one-line notice.
-- It prints the CI line to change.
-
-A repository excludes the stub once its CI calls the new path. A later kit release stops writing
-the stub, after all seven repositories have moved. The workspace guard's copy finds kit
-repositories by either lock path. The plan's log lists the owner's own tools that name the old
-paths, for the owner's workspace to update. That list stays outside this public repository.
-
 - **Rejected:** `.agents/` for the kit's own files. Antigravity treats that folder as its own
   configuration, and the kit's scripts aren't Antigravity configuration.
+
+#### First, every script reads both layouts (pull request 2)
+
+Before anything moves, every script learns to find the new paths and to fall back to the old ones.
+
+- **The branch guard, the Stop checks and `check.py`** read the config from
+  `.agent-workflow/config.json`, falling back to `.claude/workflow.json`.
+- **The workspace guard** recognises a kit repository by either lock, and checks exclusion under
+  either path.
+- **`workflow-kit`** reads the lock from either path, and `cmd_check` runs whichever `check.py`
+  exists.
+
+The owner then reinstalls the workspace guard. From then on, a repository can be in either layout
+without losing a guard or a check. This also covers an edited script that a repository keeps at
+the old path. It still finds the config after the config has moved.
+
+#### Then the move (pull request 3)
+
+The first `sync` with the new kit moves a repository's files as follows.
+
+- **The lock.** It reads the old lock and translates every key in `files` and `excluded` to the new
+  path, so an excluded hook stays excluded and isn't wired again.
+- **The opt-outs.** It reads `permissions_deny_opt_out` from whichever config exists, before
+  merging the deny rules, so opted-out rules don't come back. That also holds in a dry run.
+- **Unedited managed files** move to their new paths.
+- **An edited managed file is not moved.** `sync` writes the kit's version at the new path, leaves
+  the edited one where it is, and reports both, with a diff, as "changed in both". The user merges
+  the edit by hand and runs `resolve`, as today. Until then, the edited copy at the old path is
+  not wired.
+- **The seeded config** moves as it is. That is a one-time exception to the rule that `sync` never
+  touches seeds. If both paths already exist, `sync` keeps the new one and reports the old one.
+- **The hook wiring.** `merge_settings()` gets old-command lists for all three wired commands: the
+  guard, the Stop checks' baseline and the Stop hook. It rewrites each old command to the new
+  path. A hook command it can't recognise gets a `REVIEW` note, and from now on a `REVIEW` note
+  about a hook makes `sync --apply` exit non-zero.
+- **Stubs at the three old script paths.** `.claude/workflow/check.py`,
+  `.claude/hooks/guard-default-branch.py` and `.claude/hooks/stop-checks.py` become managed stubs.
+  Each finds the new script from its own location, passes on its arguments and stdin, and exits
+  with that script's exit code. A session that started before the move, a customised hook command
+  and a CI job that still calls the old path all keep working. The stubs are written only into
+  repositories whose lock had the old paths, never into new ones.
+- **Old paths in the repository's own files.** `sync` lists every tracked line that still names an
+  old path. That covers the CI files, the seeded files (`CLAUDE.md`, `docs/decisions.md`,
+  `docs/decisions/process.md` and `docs/plans/README.md`), allow rules and `stop_checks` commands.
+  Each repository's sync ask lists the same lines. A repository keeps the stubs until all of them
+  are fixed. Once it has excluded the stubs, `check.py` fails on any old path left in its
+  instruction files and config.
+- **Edits to the kit's folder still need permission.** Claude Code asks before an agent edits a
+  file in `.claude/`. The config in `.agent-workflow/` holds `stop_checks`, which are shell
+  commands the Stop hook runs. To keep the same protection, `merge_settings()` adds `ask` rules
+  for edits under `.agent-workflow/`, and the Antigravity guard answers `ask` for those paths. T1
+  confirms the `.claude/` behaviour this copies.
+
+A later kit release stops writing the stubs, once all seven repositories have moved and excluded
+them.
 
 ### 2. Each repository names its tools
 
@@ -208,13 +261,15 @@ are. The list can be `["claude"]`, `["antigravity"]` or both. `init --tools …`
 `sync --add-tool <tool>` set it, and `status` shows it. Removing a tool is left for later, because
 `sync` never deletes files today, and removing a tool would also have to unwire its hooks.
 
-The engine changes in three ways.
+The engine changes in four ways.
 
 - A manifest entry gains a `tools` list beside `levels`, and is written when the repository names
   any of them.
 - An entry may name a `render` function in place of a `source` file. Every command reads an entry's
   bytes through one `entry_bytes(entry, tools)` function. It replaces the direct
   `source(entry).read_bytes()` calls in `init`, `classify`, `sync` and `resolve`.
+- An entry may be marked `legacy`, which writes it only where the lock had the old paths. The stubs
+  use this.
 - A seed entry may name a `variant`, chosen by the tools.
   - `claude-only` is today's `CLAUDE.md`.
   - `shared` is `AGENTS.md` plus a short `CLAUDE.md`.
@@ -247,8 +302,9 @@ keeps it under the cut.
 `check.py` reads the tools from the lock (a missing lock or field means `["claude"]`) and gains
 these rules.
 
-- With Antigravity named, `AGENTS.md` must exist and stay under 24,000 bytes after its includes
-  are expanded. Each always-on rule must too.
+- `CLAUDE.md` is required only when Claude Code is named.
+- With Antigravity named, `AGENTS.md` must exist and stay under 24,000 bytes after its includes are
+  expanded. Each always-on rule must too.
 - With both tools named, `CLAUDE.md` must start with `@AGENTS.md`, and the two files together must
   stay within the existing 14,336-byte budget. A Claude-only repository with an unrelated
   `AGENTS.md` is not affected.
@@ -282,7 +338,7 @@ that the kit's own reader parses:
 The body is the agent's prompt.
 
 - **Claude Code** gets `.claude/agents/<name>.md`, byte-identical to the files after pull
-  request 2, including the `Explore` agent's capitalised name.
+  request 3, including the `Explore` agent's capitalised name.
 - **Antigravity** gets `.agents/agents/<name>.md`, with `subagent: true` and `mainAgent: false`.
   - The tier sets `model`: `frontier` and `strong` give `pro`, and `fast` gives `flash`.
   - The access sets `tools` from the names T1 recorded. `read-only` gets the read, search, list
@@ -301,8 +357,8 @@ tool's answer.
 
 For Antigravity, the hooks answer as follows.
 
-- The guard prints `{"decision": "deny", "reason": …}` or `{"decision": "allow"}` on stdout, always
-  with a `decision`, and exits 0.
+- The guard prints `{"decision": "deny", "reason": …}`, `{"decision": "ask", …}` or
+  `{"decision": "allow"}` on stdout, always with a `decision`, and exits 0.
 - The Stop check prints `{"decision": "continue", …}` to hold the session, or the "let it stop"
   answer that T1 records. It reads `continuationActive`.
 - Notices go to stderr, never to stdout.
@@ -327,30 +383,50 @@ The README and `docs/workflow.md` say this plainly. These work only in Claude Co
 - the desktop app's features;
 - the user-level workspace guard;
 - resuming an agent with `SendMessage`;
-- the deny baseline, unless the owner's remaining choice extends it.
+- the deny baseline, unless the owner's remaining choice extends it;
+- any user-level Claude Code setting, deny rules included. None of them applies to an Antigravity
+  session.
+
+### 8. What goes in this public repository's log
+
+The execution log is public. It records commands, results and short summaries, with home folders
+and any other repository's names and contents removed. These stay outside this repository, in the
+owner's private records:
+
+- dry-run output from real repositories;
+- the list of the owner's own tools that name the old paths or the old repository name.
 
 ## Risks and open questions
 
 - **The guard can fail open in Antigravity.** If a hook crashes, times out or can't find its
   script, the tool may run anyway. The kit already treats the guard as a backstop, not a security
-  boundary. T1 finds out what each failure does, and T9 checks that the guard is alive in real
+  boundary. T1 finds out what each failure does, and T11 checks that the guard is alive in real
   sessions. The README tells users how to confirm it.
-- **The move touches all seven repositories at once.** Each needs one CI line changed, and the stub
-  keeps CI passing until then. The moves go out as one `sync` ask per repository to its lead, in
-  the usual way.
+- **The move touches all seven repositories.** Each needs one CI line and its own old-path mentions
+  changed. The stubs keep it working until then. The moves go out as one `sync` ask per repository
+  to its lead, in the usual way. They replace any older sync ask still open for that repository.
+  They go out only after three things: the owner has reinstalled the workspace guard, the owner's
+  own tools that read the kit's layout are ready for it, and the Agentic workflow lead has
+  confirmed both.
+- **The workspace guard can be out of date.** It is a copy that only the owner can reinstall.
+  Pull request 2 makes it read both layouts before anything moves. After pull requests 2 and 4,
+  `sync --apply` runs the existing out-of-date check and exits non-zero while the installed copy is
+  out of date.
 - **A wrong Antigravity tool name hangs a subagent.** T1 records every tool name, and a test pins
   the renderer to that list.
 - **Antigravity's shared rules budget.** At their byte budgets, the index, the instructions and the
-  safety rule together use up to about 10,000 of the 20,000 tokens. The user's global rules also
-  draw on that budget. Over it, the largest file, most likely the index, becomes a pointer. The
+  safety rule together use up to about 10,000 of the 20,000 tokens, which the user's global rules
+  also draw on. Over the budget, the largest file, most likely the index, becomes a pointer. The
   README says so.
 - **Two copies of every skill** in a repository that names both tools. They can't drift without
   `check.py` failing. The cost is about 16 KB of repeated text.
+- **The old repository name.** GitHub's redirect works only while no new repository takes the old
+  name, so the old name is never reused.
 
 ### The owner's remaining choice
 
 **Should the deny baseline also apply in Antigravity, or be left to each project?** It covers
-force-pushes, `sudo`, and reading the files that hold real secrets (`.env`, `.env.local`,
+force-pushes, `sudo` and reading the files that hold real secrets (`.env`, `.env.local`,
 `.env.*.local` and `.env.production`).
 
 In Claude Code it already works per project. Every repository gets the rules by default and drops
@@ -362,32 +438,54 @@ Recommendation: do the same in Antigravity.
   opt-out list. That keeps one policy for both tools, so a secret file is protected the same way
   whichever tool opens it.
 - If T1 finds a project-level deny list in Antigravity's own permission settings, the rules go
-  there. If not, the guard's Antigravity format refuses those commands.
-- The cost is a small part of T8.
+  there. If not, the guard's Antigravity format refuses those commands, and T9 also hooks
+  Antigravity's file-read tools, so a `.env` file can't be read through them.
+- The Antigravity version is weaker. Claude Code enforces its deny list itself, while a hook can
+  fail open. The README says so. It also says that in both tools a read rule doesn't stop
+  `cat .env` through the shell.
+- The cost is a small part of T9.
 
 ## Tasks
 
 ### T1 — Check Antigravity's contract on a real machine
 
 - **Status:** Pending
-- **Depends on:** None
-- **Objective:** In a throwaway public repository, run `agy` with a minimal hook, skill, rule and
-  agent. Record every fact marked **(T1)** above. That covers:
+- **Depends on:** the owner's OK on the pre-run report below
+- **Before any run:** `agy` runs on the owner's machine with their own sign-in, and a run isn't
+  confined to its folder. So no session runs `agy` until the owner has read and approved a pre-run
+  report. The report is built from settings, documentation and `agy --help` alone. This is the same
+  check the owner's separate review trial with Gemini needs, done once for both. Each point is
+  recorded with the setting or command that shows it:
+  - which folders an `agy -p` run can read and write outside its working folder, and whether it can
+    run commands without asking;
+  - which extensions and MCP servers load in a headless run, and whether they can be turned off
+    for it;
+  - the account's activity setting, and whether prompts and code are kept or used for training;
+  - that the run uses the existing subscription sign-in, with no API key and nothing billed per
+    use;
+  - whether `--skip-probe` behaves as `agy --help` describes.
+
+  The owner may also choose to run the commands below themselves.
+- **Objective:** Once the owner has approved, run `agy` in a throwaway public repository with a
+  minimal hook, skill, rule and agent. Record every fact marked **(T1)** above. That covers:
   - the folder a hook process starts in, including for a session started in a subfolder;
   - what a crash, a non-zero exit, a timeout, and exit 0 with empty stdout each do;
   - whether a 180-second `timeout` is honoured;
   - the Stop hook's "let it stop" answer;
-  - every tool name, which of them write, and whether `Path` is absolute;
+  - every tool name, which of them read files and which write, and whether `Path` is absolute;
   - whether hooks run in headless runs (`agy -p`) and for subagents' tool calls;
   - whether a `trigger: always_on` rule and an `@[label](path)` include load;
   - where Antigravity puts worktrees, if anywhere;
   - whether there is a project-level permission deny list.
+
+  In Claude Code, it also records whether an edit in `.claude/` asks first, and in which permission
+  modes.
 - **Success criteria:**
   - Each fact is recorded in the plan's log, with the command that showed it.
 - **Verification:**
   - The log names each check and its observed result.
-- **Escalate if:** a hook process can start outside the repository, hooks don't run headless or
-  for subagents, or the run needs anything beyond the user's existing sign-in.
+- **Escalate if:** a hook process can start outside the repository, hooks don't run headless or for
+  subagents, or the run needs anything beyond the user's existing sign-in.
 
 ### T2 — Rename the repository to `agent-workflow` (pull request 1)
 
@@ -404,9 +502,11 @@ Recommendation: do the same in Antigravity.
   - **Kept:** the plugin's name, `workflow`, so `/workflow:init` stays.
   - **For existing users:** the README gets a remove-and-re-add step for anyone who installed the
     marketplace under the old name.
-  - **Outside this repository:** the owner's workspace tools that name the repository, listed
-    outside this public repository, and the local folder. These are updated when no session is
-    working in the old folder.
+  - **Outside this repository:** the owner's tools that name the repository, listed in the owner's
+    private records.
+  - **The local folder:** move it after pull request 4, when no session or worktree is using it,
+    then run `git worktree repair`. Tell the Agentic workflow lead before the move, because it
+    sometimes works from that folder.
 - **Success criteria:**
   - `git fetch` works in an existing clone that still uses the old address.
   - Adding the new marketplace and installing `workflow` works.
@@ -425,6 +525,7 @@ Recommendation: do the same in Antigravity.
   - Reword the other Claude Code mechanics in shared text, such as `SendMessage` in the architect's
     description and the `/checkpoint` slash form.
   - Drop `argument-hint` from `handoff`.
+  - Delete `tools/review-eval/configs/C-codex.json`, since Codex is out.
 - **Success criteria:**
   - `grep -n -E "CLAUDE\.md|SendMessage|/checkpoint"` over `kit/files/` finds only places where the
     Claude Code thing itself is meant.
@@ -432,30 +533,68 @@ Recommendation: do the same in Antigravity.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
 
-### T4 — The `.agent-workflow/` folder and the move
+### T4 — Read both layouts
 
 - **Status:** Pending
-- **Depends on:** T3
-- **Objective:**
-  - Move the kit's own files to their new paths in `kit/` and in the manifest.
-  - Update every path inside the scripts, skills, seeds, README and tests.
-  - Write the move in `sync`: the rewiring of `.claude/settings.json`, the stub and the CI notice.
-  - Teach the workspace guard both lock paths.
+- **Depends on:** None
+- **Objective:** Make the branch guard, the Stop checks, `check.py`, `workflow-kit` and the
+  workspace guard read the new config and lock paths, with a fallback to the old ones, as §1 says.
+  Fix the hard-coded paths in `cmd_check` and in the workspace guard's exclusion check.
 - **Success criteria:**
-  - A test repository made by today's kit, with one edited kit file, syncs to the new layout:
-    - the edit is kept and reported;
-    - the hooks are rewired;
-    - the stub runs the new check.
-  - A second `sync --apply` changes nothing.
-  - The workspace guard finds kit repositories by the old lock and by the new one.
+  - Each script behaves the same in a repository with the old layout and with the new layout, and
+    in one with the old scripts and the new config.
+  - The workspace guard guards a repository in either layout, and passes one that excludes it in
+    either.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
-  - A dry run on a copy of one real kit repository, showing only the expected changes
+  - The owner reinstalls the workspace guard after the merge, and `check-workspace-guard` reports
+    it current.
 
-### T5 — Tools in the lock and the sync engine
+T3 and T4 are pull request 2.
+
+### T5 — The move
 
 - **Status:** Pending
-- **Depends on:** T4
+- **Depends on:** T4 merged and the workspace guard reinstalled
+- **Objective:**
+  - Move the kit's own files to their new paths in `kit/` and in the manifest.
+  - Update every path in the scripts, skills, seeds, README and tests, and in the three review-eval
+    configs that point at the reviewer and the checklists (`A-nochecklists`, `A-opus`, `B-sonnet`).
+  - In `sync`, write the lock translation, the opt-out reading, the handling of edited files, the
+    seeded config move, the old-command lists for all three hook commands, the non-zero exit on a
+    hook `REVIEW`, the `legacy` stubs, the old-path listing, and the `ask` rules for edits under
+    `.agent-workflow/`.
+  - Make `sync --apply` exit non-zero while an installed workspace guard is out of date.
+- **Success criteria:**
+  - A test repository made by today's kit syncs to the new layout. Its own setup includes:
+    - one edited hook script;
+    - an excluded Stop check;
+    - a non-empty `permissions_deny_opt_out`;
+    - a customised guard command;
+    - a CI file and a `CLAUDE.md` that name the old paths.
+  - After that sync:
+    - the edited script is kept, reported, and not wired;
+    - the excluded hook stays unwired;
+    - the opted-out rules stay out;
+    - the customised command gets a `REVIEW` note and a non-zero exit;
+    - all three standard hook commands are rewired;
+    - the old paths in the CI file and in `CLAUDE.md` are listed.
+  - Each stub passes on its arguments and stdin and returns the new script's exit code. A failing
+    check stays failing through the stub.
+  - A repository made by the new kit gets no stubs.
+  - A second `sync --apply` changes nothing.
+  - Both hooks still find their repository from `.agent-workflow/hooks/`.
+- **Verification:**
+  - `python3 -m unittest discover -s tests`
+  - A dry run on a copy of one real kit repository, summarised in the log
+
+### T6 — Tools in the lock and the sync engine
+
+The field names are final: the lock's `tools`, and the manifest's `tools`, `render`, `legacy` and
+`variant`. The owner's baseline report depends on them.
+
+- **Status:** Pending
+- **Depends on:** T5
 - **Objective:**
   - Add `tools` to the lock and the manifest, with `entry_bytes()`, `render` entries and seed
     `variant`s.
@@ -464,17 +603,17 @@ Recommendation: do the same in Antigravity.
     (`tests/test_kit.py`, around lines 967 and 1007).
   - Update the plugin's `init` and `sync` skills to ask about the tools and pass them.
 - **Success criteria:**
-  - A lock with no `tools` field syncs to the same files as it did before T5.
+  - A lock with no `tools` field syncs to the same files as before T6.
   - `--add-tool antigravity` adds only Antigravity's files and the missing seeds. It leaves the
     instruction seeds alone when `CLAUDE.md` exists.
   - `init --tools antigravity` writes no `.claude/` file and no `CLAUDE.md`.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
 
-### T6 — Instructions, rules and skill copies
+### T7 — Instructions, rules and skill copies
 
 - **Status:** Pending
-- **Depends on:** T1, T5
+- **Depends on:** T1, T6
 - **Objective:** Add the seed variants, `split-instructions`, the decisions-index rule, the copies
   of the always-on rule, the `.agents/skills/` copies and the new `check.py` rules.
 - **Success criteria:**
@@ -488,39 +627,42 @@ Recommendation: do the same in Antigravity.
     - a missing `@AGENTS.md` line;
     - an expanded file over 24,000 bytes.
   - `check.py` passes on each of these:
-    - clean repositories for each set of tools;
+    - clean repositories for each set of tools, an Antigravity-only one with no `CLAUDE.md`
+      included;
     - a Claude-only repository with an unrelated `AGENTS.md`.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
 
-T3 to T6 are pull request 2.
+T5 to T7 are pull request 3.
 
-### T7 — Agent roles and renderers
+### T8 — Agent roles and renderers
 
 - **Status:** Pending
-- **Depends on:** T1, T5
+- **Depends on:** T1, T6
 - **Objective:** Move the five agents to `kit/roles/`, and write the Claude Code and Antigravity
   renderers.
 - **Success criteria:**
-  - The Claude Code output is byte-identical to the agent files after pull request 2.
+  - The Claude Code output is byte-identical to the agent files after pull request 3.
   - The Antigravity output uses only tool names that T1 recorded.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
 
-### T8 — Hook adapters and Antigravity's wiring
+### T9 — Hook adapters and Antigravity's wiring
 
 - **Status:** Pending
-- **Depends on:** T1, T4
+- **Depends on:** T1, T5
 - **Objective:**
   - Add `--format` and the Antigravity adapter to both hook scripts.
   - Write and merge the `agent-workflow` group in `.agents/hooks.json`, with both hooks and their
     timeouts.
-  - Add the deny baseline for Antigravity, if the owner chooses it.
+  - Add the deny baseline for Antigravity, if the owner chooses it, hooking the file-read tools T1
+    recorded as well as `run_command`.
 - **Success criteria:**
   - The existing Claude Code hook tests pass unchanged.
   - New tests feed Antigravity's documented and T1-recorded payloads and check that:
     - every answer carries a `decision`;
     - stdout never carries anything else;
+    - edits under `.agent-workflow/` get `ask`;
     - the repository is found from the script's location, both from a subfolder and from a
       worktree.
   - Running `sync --apply` twice changes nothing the second time, and the repository's own hook
@@ -528,10 +670,21 @@ T3 to T6 are pull request 2.
 - **Verification:**
   - `python3 -m unittest discover -s tests`
 
-### T9 — Review, documentation and the live check (pull request 3)
+### T10 — The workspace guard, again
 
 - **Status:** Pending
-- **Depends on:** T6, T7, T8
+- **Depends on:** T9
+- **Objective:** Make sure the workspace guard copy installed from pull request 4 matches the
+  changed guard script. `sync` tells the user to reinstall it.
+- **Success criteria:**
+  - After the reinstall, `check-workspace-guard` reports it current.
+- **Verification:**
+  - `check-workspace-guard`, run by the owner
+
+### T11 — Review, documentation and the live check (pull request 4)
+
+- **Status:** Pending
+- **Depends on:** T7, T8, T9, T10
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with
   `--tools antigravity` and one with `--tools claude,antigravity`.
@@ -543,6 +696,7 @@ T3 to T6 are pull request 2.
     - an edit by a subagent;
     - an edit in a headless `agy -p` run;
     - an edit on `main` in a session started in a subfolder.
+  - The guard asks before an edit to `.agent-workflow/config.json`.
   - A worktree branch can be edited.
   - A Stop check slower than 30 seconds that broke holds the session once.
   - A skill and a subagent are listed and used.
@@ -551,12 +705,13 @@ T3 to T6 are pull request 2.
   - The Antigravity-only repository has no `.claude/` folder, and it passes `check.py`.
   - A Claude Code session picks up a handoff that the Antigravity session wrote, and the other way
     round.
-  - A dry-run sync on one real kit repository shows only the changes listed under "What each pull
-    request changes".
+  - A dry-run sync on one real kit repository shows only the changes listed under "The pull
+    requests". Its output is summarised in the log and kept in full in the owner's private records.
 - **Verification:**
-  - The owner's observations and the dry-run output, recorded in the log
+  - The owner's observations and the dry-run summary, recorded in the log
 
-The execution log lives beside this file, in `2026-12-10-agent-workflow-log.md`.
+The execution log lives beside this file, in `2026-12-10-agent-workflow-log.md`, under the rules in
+§8.
 
 ## Completion summary
 
