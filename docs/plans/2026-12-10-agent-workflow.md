@@ -539,7 +539,7 @@ In Antigravity it works the same way.
 
 ### T3 — Make the kit's text tool-neutral
 
-- **Status:** In progress
+- **Status:** Complete
 - **Depends on:** None
 - **Objective:**
   - In the managed skills, agents and checklists, replace "CLAUDE.md" with "the instructions
@@ -558,7 +558,7 @@ In Antigravity it works the same way.
 
 ### T4 — Read both layouts
 
-- **Status:** In progress
+- **Status:** Complete
 - **Depends on:** None
 - **Objective:** Make the branch guard, the Stop checks, `check.py`, `workflow-kit` and the
   workspace guard read the new config and lock paths, with a fallback to the old ones, as §1 says.
