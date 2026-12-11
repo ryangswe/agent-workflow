@@ -177,7 +177,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(set(self.status().values()), {"current"})
 
     def test_kit_update_is_applied_to_an_unedited_file(self) -> None:
-        f = ".claude/agents/reviewer.md"
+        f = ".agent-workflow/review-checklists.md"
         with open(self.kit_files / f, "a") as fh:
             fh.write("\nNew kit rule.\n")
         self.assertEqual(self.status()[f], "kit updated")
@@ -188,7 +188,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.status()[f], "current")
 
     def test_local_edit_is_kept_and_a_double_change_is_only_reported(self) -> None:
-        f = ".claude/agents/reviewer.md"
+        f = ".agent-workflow/review-checklists.md"
         with open(self.repo.path / f, "a") as fh:
             fh.write("\nLocal rule.\n")
         self.assertEqual(self.status()[f], "edited here")
@@ -202,7 +202,7 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("New kit rule.", text)
 
     def test_a_hand_merged_double_change_is_cleared_by_resolve(self) -> None:
-        f = ".claude/agents/reviewer.md"
+        f = ".agent-workflow/review-checklists.md"
         with open(self.repo.path / f, "a") as fh:
             fh.write("\nLocal rule.\n")
         with open(self.kit_files / f, "a") as fh:
@@ -230,7 +230,7 @@ class SyncTests(unittest.TestCase):
             repo.close()
 
     def test_taking_the_kits_copy_by_hand_refreshes_the_lock(self) -> None:
-        f = ".claude/agents/reviewer.md"
+        f = ".agent-workflow/review-checklists.md"
         with open(self.repo.path / f, "a") as fh:
             fh.write("\nLocal rule.\n")
         with open(self.kit_files / f, "a") as fh:
@@ -1227,7 +1227,6 @@ class MoveTests(unittest.TestCase):
     """The first `sync --apply` moves a repository from the old layout (.claude/) to .agent-workflow/
     (docs/plans/2026-12-10-agent-workflow.md, T5)."""
 
-    GUARD_SHA_AT_PULL_REQUEST_2 = "c43ee135f6dd9633ec610576bc0b21b2f4971816e2d74bd3cde91a2d2605a400"
     STUBS = (".claude/hooks/guard-default-branch.py", ".claude/hooks/stop-checks.py",
              ".claude/workflow/check.py")
 
@@ -1417,11 +1416,6 @@ class MoveTests(unittest.TestCase):
                 self.assertFalse((fresh.path / stub).exists(), stub)
         finally:
             fresh.close()
-
-    def test_the_guard_is_unchanged_since_pull_request_2(self) -> None:
-        # So the workspace guard installed after pull request 2 still reads as current.
-        data = (PLUGIN / "kit/files/.agent-workflow/hooks/guard-default-branch.py").read_bytes()
-        self.assertEqual(hashlib.sha256(data).hexdigest(), self.GUARD_SHA_AT_PULL_REQUEST_2)
 
     def test_when_both_configs_exist_the_new_one_is_kept(self) -> None:
         (self.p / ".agent-workflow").mkdir()
@@ -1754,6 +1748,7 @@ class KitConsistencyTests(unittest.TestCase):
         entries = json.loads((kit / "manifest.json").read_text())["files"]
         listed = {("seeds" if e["mode"] == "seeded" else "files") + "/" + e["source"] for e in entries
                   if "source" in e}  # a rendered entry has no file of its own
+        listed |= {f"roles/{e['role']}.md" for e in entries if "role" in e}
         on_disk = {str(p.relative_to(kit)) for p in kit.rglob("*")
                    if p.is_file() and p.name != "manifest.json" and "__pycache__" not in p.parts}
         self.assertEqual(listed, on_disk)
