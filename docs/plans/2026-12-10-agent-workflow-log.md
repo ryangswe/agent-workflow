@@ -269,3 +269,11 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   it returned its result. Before the fix, the same call had failed with "not found". The plan's last
   step is the owner's move of the local folder (T2), after the open sync asks no longer need the old
   path.
+- **The local folder (T2).** Five of the seven kit repositories had synced: RiftSight,
+  cardvision-hq, jepa-scope, plica and vantle. The owner gave the go for the move. The Agentic workflow lead
+  was told first. No session or process was working in the folder, and no setting, hook,
+  scheduled task or tool outside the repository named its path. The checkout moved to
+  `~/Workspace/agent-workflow`. A plain `git worktree repair` relinked none of the seven worktrees
+  inside it. `git worktree repair <each worktree's path>` relinked them all. `git fetch`, a
+  dry-run sync from the new path, and `check-workspace-guard` all worked afterwards. The two open
+  sync asks now name the new path. The plan is done, and its completion summary is above.
