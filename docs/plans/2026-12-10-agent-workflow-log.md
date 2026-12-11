@@ -263,3 +263,9 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   - The README gains the facts above and one known gap: the guard doesn't see `run_workflow`,
     which runs a script file.
   - The owner rechecks that Antigravity starts `Explore` by that name.
+- **T11 complete.** After pull request 5 merged, the owner's scratch repository was synced with the
+  merged kit. Only `.agents/agents/explore.md` changed, to `name: Explore`. In a new Antigravity
+  session there, a call to start the subagent named `Explore`, written exactly that way, ran it, and
+  it returned its result. Before the fix, the same call had failed with "not found". The plan's last
+  step is the owner's move of the local folder (T2), after the open sync asks no longer need the old
+  path.
