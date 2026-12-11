@@ -20,6 +20,11 @@ repository lists checks under "stop_checks" in .agent-workflow/config.json:
   can't loop. A check that was already failing, or has never passed in this session, only produces
   a notice.
 
+Antigravity (`stop-checks.py baseline|stop --format antigravity`, wired in .agents/hooks.json): the
+same commands on Antigravity's payload (`conversationId`, `continuationActive`). A hold answers
+{"decision": "continue", "reason": <the check's record>} on stdout; anything else answers
+{"decision": "allow"}. Notices go to stderr, and the hook always exits 0.
+
 The checks must be a fixed set, write no file git can see, and be safe to run twice at once. Any
 unexpected failure exits 0: a broken hook must mean "no hook", never "no stopping" or "no edits".
 POSIX only: on a platform without os.killpg it does nothing. Standard library, Python 3.9+.

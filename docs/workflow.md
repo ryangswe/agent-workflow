@@ -138,3 +138,17 @@ flowchart TB
 `sync` updates the **managed** files (agents, skills, the hook, the check, the plan template) and
 never overwrites a local edit. **Seeded** files (`CLAUDE.md`, the decisions docs, the plans README,
 `.agent-workflow/config.json`) are written once and then belong to the repository.
+
+## 5. Claude Code and Antigravity in one repository
+
+A repository can name both tools in its lock. They share everything that carries work between
+sessions: `AGENTS.md` (which `CLAUDE.md` imports with `@AGENTS.md`), the decisions record, the plans,
+the handoff prompt and the kit's own folder, `.agent-workflow/`. So a session in one tool can pick up
+a handoff written in the other.
+
+Each tool reads its own copies of what it must find by itself. Claude Code reads `.claude/skills/`,
+`.claude/agents/`, `.claude/rules/` and `.claude/settings.json`. Antigravity reads `.agents/skills/`,
+`.agents/agents/`, `.agents/rules/` and `.agents/hooks.json`. The kit writes both sets from one source
+each, and `check.py` fails when the two skill copies differ. Both tools run the same branch guard and
+Stop checks, each in its own hook format. The README's "Where the kit's files live" says what works
+in Claude Code only, and why the deny baseline is weaker in Antigravity.

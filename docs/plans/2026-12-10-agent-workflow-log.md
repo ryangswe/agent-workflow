@@ -133,3 +133,43 @@ output from real repositories, and the owner's pre-run report stay in the owner'
     already exists, it says to merge by hand.
 
   The suite ran OK.
+- **Pull request 3 merged.** The owner merged it. Before the sync asks went out, a dry run and an
+  apply of the move ran on a scratch clone of each of the seven kit repositories' default branches.
+  `check.py` passed in all seven. Two need a hand step, which their asks give: one wires the guard
+  with a command it wrote itself, and one has an edited `gc.py`. The asks went out the same day,
+  after a fresh review of their text, and they replace the older sync asks for the same
+  repositories. T5 to T7 are complete.
+- **Antigravity's documentation, read for pull request 4.** The hooks, subagents, rules,
+  permissions and headless CLI pages were read again, and rulesync's Antigravity code was used as a
+  cross-check (decision 6: nothing was run). What pull request 4 relies on:
+  - `.agents/hooks.json` is a map of named groups. `PreToolUse` takes matcher groups, and `Stop`
+    takes a flat list of handlers. A handler has `type`, `command` and `timeout` in seconds (default
+    30). The matcher is a regular expression on the tool name.
+  - A hook answers on stdout with a required `decision`. A non-zero exit is logged and ignored, so
+    a crashed hook fails open. Empty or non-JSON stdout, and a timeout, are not documented.
+  - The documented tools are `read_file`, `write_file`, `edit_file`, `run_command` and
+    `search_web`, among others. The path argument is `Path`, and whether it is absolute is not
+    documented. The app may still send older names (`view_file`, `write_to_file`,
+    `replace_file_content`), so the hooks' matchers include them.
+  - `Stop` reads `continuationActive`. `{"decision": "continue", "reason": …}` keeps the agent
+    working, and any other decision lets it stop.
+  - No project variable for the repository's folder is documented, and the folder a workspace hook
+    starts in isn't either. rulesync saw it start in `.agents/`. So the command finds the checkout
+    with `git rev-parse --show-toplevel`, which works from any folder inside it.
+  - Antigravity documents no project-level deny list file, so the guard enforces the deny baseline,
+    as the plan's fallback says.
+  - In a headless run, an approval it can't get is refused and the run goes on.
+- **T8, agents from one source.** The five agents' sources are `kit/roles/<name>.md`. The Claude
+  Code renderer reproduces pull request 3's files byte for byte, and a test pins their hashes. The
+  Antigravity renderer writes `subagent: true`, `mainAgent: false`, `model` from the tier, and
+  `tools` from the access, using only documented tool names. Descriptions are written as JSON
+  strings, so one with a colon stays valid YAML.
+- **T9, hooks.** Both hook scripts take `--format antigravity`. They always exit 0 and print one
+  JSON answer on stdout, and they send notices to stderr. The guard answers `deny` for the branch
+  rules and the deny baseline (with the same opt-out list), `ask` for edits under `.agent-workflow/`,
+  and `allow` otherwise. The Stop checks hold with `continue` and the check's record. `workflow-kit`
+  writes the `agent-workflow` group into `.agents/hooks.json`, keeps every other group, drops an
+  excluded hook, keeps the group's `enabled` setting, and reports a group changed by hand. The new
+  tests feed the documented payloads, run the wired command from the root, from `.agents/` and from
+  a subfolder, and check a worktree. The existing Claude Code hook tests pass unchanged. The guard's
+  bytes change, so the owner reinstalls the workspace guard after this merges (T10).

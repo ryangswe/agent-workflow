@@ -40,9 +40,11 @@ description: Update the workflow kit's managed files (agents, skills, branch gua
      it is fixed by hand.
 
    **Adding a tool.** `workflow-kit sync --apply --add-tool antigravity` (or `claude`) sets the
-   repository up for a second tool: its own skills, agents and rules, and any missing seeds. It
-   never changes an existing `CLAUDE.md`: when one exists, it says to run
-   `workflow-kit split-instructions --apply`, which moves the text into `AGENTS.md`. Show the
+   repository up for a second tool: its own skills, agents and rules, its hook wiring, and any
+   missing seeds. For Antigravity the wiring is the kit's `agent-workflow` group in
+   `.agents/hooks.json`; a group changed by hand gets a `REVIEW` line, like a hand-written hook in
+   `.claude/settings.json`. It never changes an existing `CLAUDE.md`: when one exists, it says to
+   run `workflow-kit split-instructions --apply`, which moves the text into `AGENTS.md`. Show the
    owner that step's list of lines that only concern one tool. Removing a tool isn't supported.
 
    A managed file the repository does not want (say, the `executor` agent): delete it and run

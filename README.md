@@ -6,7 +6,8 @@ existing clones and links keep working. If you added the plugin marketplace unde
 
 A repo-committed agentic workflow for coding agents, extracted from RiftSight: agent roles with
 fixed hand-off formats, review gates, a decisions record and plans, and a check that keeps them
-honest. It works with Claude Code today. Support for Google's Antigravity CLI is being added, under
+honest. It works with Claude Code and with Google's Antigravity, alone or together. The Antigravity
+side was written from Antigravity's documentation and is being checked in real sessions, under
 [docs/plans/2026-12-10-agent-workflow.md](docs/plans/2026-12-10-agent-workflow.md).
 
 The kit's files are **copied into each repository and committed**. That is the point: committed
@@ -121,7 +122,7 @@ decisions, plans, handoffs), when to hand off, and how an unattended run survive
 | `CLAUDE.md` skeleton (seeded) | short | adds orchestration, the lead's model, closeout |
 | Branch guard hook (no edits, commits or pushes on `main`/`master`) | ✓ | ✓ |
 | Stop checks hook (holds a session that broke a check which passed earlier; off until configured) | ✓ | ✓ |
-| Deny baseline in `.claude/settings.json` (force-push, `sudo`, reading local and production `.env` files) | ✓ | ✓ |
+| Deny baseline in `.claude/settings.json`, and in the guard for Antigravity (force-push, `sudo`, reading local and production `.env` files) | ✓ | ✓ |
 | `reviewer` (Opus) and `Explore` (Haiku) agents | ✓ | ✓ |
 | Review checklists (`.agent-workflow/review-checklists.md`: seven checklists the reviewer picks from) | ✓ | ✓ |
 | `checkpoint` skill | ✓ | ✓ |
@@ -169,9 +170,33 @@ once and lists the lines that concern Claude Code alone. Antigravity also gets t
 in `.agents/rules/` and copies of the skills in `.agents/skills/`. `check.py` keeps the two skill
 copies identical, and it checks every file Antigravity loads against Antigravity's 24,000-byte cut.
 
-Antigravity support is not finished. Its agents and its hooks, which include the branch guard, the
-Stop checks and the deny baseline, come in the next change. Until then, nothing enforces the guard
-in an Antigravity session.
+**Agents.** Each agent has one source, `kit/roles/<name>.md`, with a neutral tier and access and
+Claude Code's own fields. Claude Code gets `.claude/agents/<name>.md` and Antigravity gets
+`.agents/agents/<name>.md`, with the same prompt. In Antigravity the tier picks the model (`pro`, or
+`flash` for `explore`) and the access picks the tools, using only the tool names Antigravity's hooks
+documentation gives: a name it doesn't know can hang a subagent. In both tools, an agent meant to be
+read-only that holds the shell is read-only by instruction.
+
+**Hooks in Antigravity.** The kit owns one group, `agent-workflow`, in `.agents/hooks.json`, and
+keeps every other group there as it is. Its hooks run the same two scripts with
+`--format antigravity`: the branch guard on edits, reads and shell commands, and the Stop checks'
+baseline and Stop hook, each with a 180-second timeout. The command finds the checkout with
+`git rev-parse --show-toplevel`, because Antigravity documents no project-folder variable. A group
+changed by hand is reported, not overwritten.
+
+The deny baseline is the same list in both tools, with the same opt-out list. Claude Code enforces it
+itself. In Antigravity the guard enforces it, refusing the commands and the reads of the secret files,
+so it is weaker: Antigravity ignores a hook that crashes or exits non-zero, and then the call goes
+ahead. In both tools, a read rule doesn't stop `cat .env` through the shell. An edit under
+`.agent-workflow/` asks first in both tools. In a run where no one can answer, such as a headless one,
+the ask is refused.
+
+To confirm the guard is alive in an Antigravity session, ask the agent to edit a file while the
+checkout is on `main`: it must be refused.
+
+**Claude Code only.** These work only in Claude Code: the desktop app's features, the user-level
+workspace guard (`install-workspace-guard`), resuming an agent with `SendMessage`, and any user-level
+Claude Code setting, deny rules included.
 
 ## Install the plugin (your machine)
 
@@ -270,7 +295,8 @@ that hold real values rather than `.env.*`, which would also hide tracked templa
 win over any allow at any scope, so the list stays short. Sync adds missing rules and removes only
 rules an earlier kit added and has since withdrawn (`Read(**/.env.*)`), saying so in its output. To
 drop one, delete it from `settings.json` and list it under `"permissions_deny_opt_out"` in
-`.agent-workflow/config.json`, or sync will put it back.
+`.agent-workflow/config.json`, or sync will put it back. The same list drops the rule in
+Antigravity.
 
 The kit leaves Claude Code's bash sandbox off, because it can break SSH remotes, local dev
 servers and GPU tools. Turn it on per repository with `/sandbox` once you've checked that the

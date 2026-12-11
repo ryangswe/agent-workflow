@@ -583,7 +583,7 @@ T3 and T4 are pull request 2.
 
 ### T5 — The move
 
-- **Status:** In review (pull request 3)
+- **Status:** Complete
 - **Depends on:** T4 merged and the workspace guard reinstalled
 - **Objective:**
   - Move the kit's own files to their new paths in `kit/` and in the manifest.
@@ -626,7 +626,7 @@ T3 and T4 are pull request 2.
 The field names are final: the lock's `tools`, and the manifest's `tools`, `render`, `legacy` and
 `variant`. The owner's baseline report depends on them.
 
-- **Status:** In review (pull request 3)
+- **Status:** Complete
 - **Depends on:** T5
 - **Objective:**
   - Add `tools` to the lock and the manifest, with `entry_bytes()`, `render` entries and seed
@@ -645,7 +645,7 @@ The field names are final: the lock's `tools`, and the manifest's `tools`, `rend
 
 ### T7 — Instructions, rules and skill copies
 
-- **Status:** In review (pull request 3)
+- **Status:** Complete
 - **Depends on:** T6, and Antigravity's documentation (decision 6)
 - **Objective:** Add the seed variants, `split-instructions`, the decisions-index rule, the copies
   of the always-on rule, the `.agents/skills/` copies and the new `check.py` rules.
@@ -670,7 +670,7 @@ T5 to T7 are pull request 3.
 
 ### T8 — Agent roles and renderers
 
-- **Status:** Pending
+- **Status:** In review (pull request 4)
 - **Depends on:** T6, and Antigravity's documentation (decision 6)
 - **Objective:** Move the five agents to `kit/roles/`, and write the Claude Code and Antigravity
   renderers.
@@ -683,7 +683,7 @@ T5 to T7 are pull request 3.
 
 ### T9 — Hook adapters and Antigravity's wiring
 
-- **Status:** Pending
+- **Status:** In review (pull request 4)
 - **Depends on:** T5, and Antigravity's documentation (decision 6)
 - **Objective:**
   - Add `--format` and the Antigravity adapter to both hook scripts.
@@ -717,7 +717,7 @@ T5 to T7 are pull request 3.
 
 ### T11 — Review, documentation and the live check (pull request 4)
 
-- **Status:** Pending
+- **Status:** In progress: the documentation and the review are in pull request 4, and the owner's live check follows its merge
 - **Depends on:** T7, T8, T9
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with

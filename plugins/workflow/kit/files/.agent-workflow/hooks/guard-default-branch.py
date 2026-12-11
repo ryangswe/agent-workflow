@@ -26,6 +26,13 @@ checkout has the kit's lock (.agent-workflow/lock.json, or .claude/workflow.lock
 layout) that doesn't exclude this guard under either of its paths, and a .claude/settings.json that
 wires it. Every other folder passes, as do bare repositories and submodules.
 
+Antigravity (`guard-default-branch.py --format antigravity`): wired in .agents/hooks.json, it reads
+Antigravity's payload and answers on stdout with {"decision": "deny" | "ask" | "allow", "reason": ...},
+always exiting 0, because Antigravity ignores any other exit. It applies the same branch rules, and
+two more that Claude Code enforces through .claude/settings.json: the kit's deny baseline (force-push,
+sudo, reading the secret .env files), less any rule listed under "permissions_deny_opt_out", and an
+"ask" before an edit under .agent-workflow/. A crash answers "allow", as above.
+
 Known gaps: shell writes (sed -i, cat >>) are not judged, only commits and pushes are, so a shell
 write on main is caught when it is committed. The command parser follows `git -C <dir>` and a
 leading `cd <dir> &&`; anything cleverer (eval, scripts, aliases) passes. This hook is a backstop
