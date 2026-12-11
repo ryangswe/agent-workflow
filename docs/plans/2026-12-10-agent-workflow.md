@@ -670,7 +670,7 @@ T5 to T7 are pull request 3.
 
 ### T8 — Agent roles and renderers
 
-- **Status:** In review (pull request 4)
+- **Status:** Complete
 - **Depends on:** T6, and Antigravity's documentation (decision 6)
 - **Objective:** Move the five agents to `kit/roles/`, and write the Claude Code and Antigravity
   renderers.
@@ -683,7 +683,7 @@ T5 to T7 are pull request 3.
 
 ### T9 — Hook adapters and Antigravity's wiring
 
-- **Status:** In review (pull request 4)
+- **Status:** Complete
 - **Depends on:** T5, and Antigravity's documentation (decision 6)
 - **Objective:**
   - Add `--format` and the Antigravity adapter to both hook scripts.
@@ -706,7 +706,7 @@ T5 to T7 are pull request 3.
 
 ### T10 — The workspace guard, after pull request 4 merges
 
-- **Status:** Pending
+- **Status:** Complete
 - **Depends on:** pull request 4 merged
 - **Objective:** The owner reinstalls the workspace guard from the merged kit, because pull
   request 4 changes the guard script. `sync` says so, with the expected kit commit.
@@ -717,7 +717,7 @@ T5 to T7 are pull request 3.
 
 ### T11 — Review, documentation and the live check (pull request 4)
 
-- **Status:** In progress: the documentation and the review are in pull request 4, and the owner's live check follows its merge
+- **Status:** In progress: pull request 4 merged with the documentation and the review; the owner's live check in Antigravity is next
 - **Depends on:** T7, T8, T9
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with

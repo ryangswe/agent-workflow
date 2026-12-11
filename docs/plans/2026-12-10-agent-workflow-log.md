@@ -201,3 +201,9 @@ output from real repositories, and the owner's pre-run report stay in the owner'
 - **Hashes of rendered files.** At the Agentic workflow lead's request, every manifest entry the
   kit renders records the hash of its output in `sha256`, so a reader that can't run the kit can
   still compare. A test fails when a renderer's output and its hash disagree.
+- **Pull request 4 merged; T10.** The owner merged pull request 4, so T8 and T9 are complete. At
+  the owner's request, the workspace guard was reinstalled from the merged commit with
+  `workflow-kit install-workspace-guard`. `check-workspace-guard` then reported it wired, present
+  and current. In a scratch kit repository, the installed copy with `--workspace` blocked an edit on
+  `main` (exit 2) and allowed it on a feature branch (exit 0). The owner's live check in Antigravity
+  (T11) is next.
