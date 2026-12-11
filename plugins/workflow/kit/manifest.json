@@ -173,7 +173,7 @@
       ],
       "role": "explore",
       "render": "antigravity-agent",
-      "sha256": "018cc13306969c687842a4acfc303343b7710b42eb59a45ba8b60ba828e99a24"
+      "sha256": "b3d7efe7a2da398ba72cbfdbaed7239c474ce5586079dddd7d0ffc546f1aec97"
     },
     {
       "target": ".claude/agents/reviewer.md",

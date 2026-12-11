@@ -258,7 +258,8 @@ AG_AGENT_TOOLS = {"read-only": ["read_file", "run_command", "manage_task", "sear
 
 def render_antigravity_agent(entry: dict, tools: tuple[str, ...]) -> bytes:
     """Antigravity's subagent file. Values are written as JSON, which YAML reads as they are, so a
-    description holding a colon stays one string."""
+    description holding a colon stays one string. The name is the one the shared instructions use
+    (`Explore`, say): Antigravity looks subagents up by name, case and all."""
     fields, body = read_role(entry["role"])
     get = dict(fields)
     if get["tier"] not in AG_MODELS or get["access"] not in AG_AGENT_TOOLS:

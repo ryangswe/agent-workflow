@@ -207,3 +207,59 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   and current. In a scratch kit repository, the installed copy with `--workspace` blocked an edit on
   `main` (exit 2) and allowed it on a feature branch (exit 0). The owner's live check in Antigravity
   (T11) is next.
+- **T1 facts, checked by the owner in Antigravity.** The owner ran these in scratch repositories
+  (decision 6: no session ran `agy`).
+  - **Tools.** The session's tools are `read_file`, `write_file` and `edit_file`, each with an
+    absolute `Path`, and `run_command`, `manage_task`, `search_web`, `run_workflow` and others. The
+    older names (`view_file`, `write_to_file`, `replace_file_content`, `create_file`) don't exist
+    in Antigravity 2.0. The kit's matchers still include them, which is harmless.
+  - **Hook folder.** A workspace hook starts in the `.agents/` folder that holds `hooks.json`. That
+    holds for a session started at the root and for one started in a subfolder. So
+    `git rev-parse --show-toplevel` finds the checkout, as the plan assumed. A change to
+    `hooks.json` reaches only sessions started after it.
+  - **Failures.** A hook that exits 0 with nothing on stdout lets the call go ahead. So does one that
+    times out, without hanging.
+  - **Headless and subagents.** Hooks run in `agy -p` runs and for subagents' calls. In `agy -p`, a
+    `force_ask` is refused and the run exits 0. `--dangerously-skip-permissions` overrides `ask` and
+    `force_ask` but not `deny`.
+  - **Stop.** `{"decision": "allow"}` lets the session stop normally, and the Stop hook doesn't fire
+    again for that stop.
+  - **Worktrees.** A subagent started with workspace `branch` or `share` works in a worktree under
+    `~/.gemini/antigravity-cli/worktrees/<conversation>/`, on a new branch named after the subagent.
+    Both the worktree's hooks and the parent repository's hooks run for each of its calls, each
+    from its own `.agents/` folder. The kit's guard judges only its own checkout, so the parent's
+    copy lets the worktree's calls through and the worktree's copy judges its own branch. A new test
+    pins this.
+  - **Permissions.** No project-level permissions file is documented. Project permissions live in
+    the app's settings. So the guard keeps enforcing the deny baseline.
+  - **Agent names.** Antigravity finds a subagent by its exact name. `Explore` failed while
+    `explore` worked, and the shared instructions say `Explore`. Subagents with `manage_task` and
+    `search_web` in their tools started without hanging.
+- **T11, the owner's checks in Antigravity.** In a scratch repository synced with the kit, every
+  check passed:
+  - On `main`, the guard refused an edit, a `git commit` through `run_command` and a push to `main`,
+    even under `--dangerously-skip-permissions`. On a feature branch, the edit went through.
+  - An edit to `.agent-workflow/config.json` hit `force_ask`, which a headless run refuses. An
+    edit to another file in the same run went through.
+  - A 33-second Stop check, broken after a green baseline, held the session once with `continue`.
+    The 180-second timeout applied, not the 30-second default, and the session then stopped without
+    looping.
+  - All four kit skills and all five kit subagents were listed. A skill was read and a subagent was
+    run.
+  - With no tools, the session quoted a line of the decisions index and a line of the
+    unattended-agent rule. So both always-on rules load.
+  - A handoff written in Antigravity was picked up by Claude Code, and the other way round. Each
+    side committed, and `check.py` passed.
+
+  Two checks needed no Antigravity session, and this session ran them with the merged kit. A
+  repository made with `--tools antigravity` has no `.claude/` folder and passes `check.py`. A dry
+  run on a fresh copy of one kit repository showed the move and the kit's text updates, and nothing
+  for Antigravity. That matches a Claude-only repository after pull requests 3 and 4. Its full
+  output is in the owner's private records. No check was skipped.
+- **Pull request 5, the fixes from T11.**
+  - The Antigravity agent for `explore` is now named `Explore`, the same as in Claude Code and in
+    the shared instructions. The role's neutral name is `Explore`, and Claude Code's file is
+    unchanged.
+  - The README gains the facts above and one known gap: the guard doesn't see `run_workflow`,
+    which runs a script file.
+  - The owner rechecks that Antigravity starts `Explore` by that name.
