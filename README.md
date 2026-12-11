@@ -194,10 +194,10 @@ ahead. In both tools, a read rule doesn't stop `cat .env` through the shell. An 
 earlier "Always Allow"). In a run where no one can answer, such as a headless one,
 the ask is refused.
 
-Checked in Antigravity on 2026-12-10:
+The owner checked these facts in Antigravity on 2026-12-10.
 - Hooks start in `.agents/`, and they run in headless runs (`agy -p`) and for subagents' calls.
 - A hook's `deny` holds even under `--dangerously-skip-permissions`, which only overrides `ask` and
-  `force_ask`. In a headless run without that flag, an ask is refused.
+  `force_ask`.
 - A subagent started with its own workspace (`branch` or `share`) works in a worktree under
   `~/.gemini/antigravity-cli/worktrees/`, on a branch of its own. Both that worktree's guard and the
   parent repository's guard run for each of its calls. The parent's copy judges only its own
@@ -205,8 +205,8 @@ Checked in Antigravity on 2026-12-10:
 - A change to `.agents/hooks.json` reaches only sessions started after it. Start a new session after
   a sync.
 
-Known gap: the guard doesn't see `run_workflow`, which runs a script file, as it can't judge what
-a script will do. To confirm the guard is alive in an Antigravity session, ask the agent to edit a
+The kit doesn't send `run_workflow`, which runs a script file, to the guard, because the guard
+can't judge what a script will do. That is a known gap. To confirm the guard is alive in an Antigravity session, ask the agent to edit a
 file while the checkout is on `main`: it must be refused.
 
 **Claude Code only.** These work only in Claude Code: the desktop app's features, the user-level

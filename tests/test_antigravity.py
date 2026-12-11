@@ -230,8 +230,10 @@ class GuardTests(unittest.TestCase):
     def call(self, name: str, args: dict, cwd: Path | None = None, guard: Path | None = None) -> dict:
         payload = {"conversationId": "c1", "hookEventName": "PreToolUse", "cwd": str(cwd or self.p),
                    "workspacePaths": [str(self.p)], "toolCall": {"id": "t1", "name": name, "args": args}}
-        out = run(sys.executable, str(guard or self.guard), "--format", "antigravity",
-                  stdin=json.dumps(payload))
+        guard = guard or self.guard
+        # Antigravity starts a workspace hook in the .agents/ folder that holds hooks.json.
+        out = run(sys.executable, str(guard), "--format", "antigravity", stdin=json.dumps(payload),
+                  cwd=guard.parents[2] / ".agents")
         self.assertEqual(out.returncode, 0, out.stderr)
         lines = out.stdout.strip().splitlines()
         self.assertEqual(len(lines), 1, f"stdout must hold the answer alone: {out.stdout!r}")

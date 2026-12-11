@@ -222,7 +222,8 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   - **Headless and subagents.** Hooks run in `agy -p` runs and for subagents' calls. In `agy -p`, a
     `force_ask` is refused and the run exits 0. `--dangerously-skip-permissions` overrides `ask` and
     `force_ask` but not `deny`.
-  - **Stop.** `{"decision": "allow"}` lets the session stop normally, once.
+  - **Stop.** `{"decision": "allow"}` lets the session stop normally, and the Stop hook doesn't fire
+    again for that stop.
   - **Worktrees.** A subagent started with workspace `branch` or `share` works in a worktree under
     `~/.gemini/antigravity-cli/worktrees/<conversation>/`, on a new branch named after the subagent.
     Both the worktree's hooks and the parent repository's hooks run for each of its calls, each
