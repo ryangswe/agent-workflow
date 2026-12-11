@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-10 (draft 6: the owner's choices applied, two fresh reviews of the folder move,
   and the Agentic workflow lead's review)
-- **Status:** Approved (by the owner on 2026-12-10, draft 6, with the deny baseline on by default
-  in Antigravity)
+- **Status:** Done (approved by the owner on 2026-12-10, draft 6, with the deny baseline on by
+  default in Antigravity)
 - **Branches:** one per pull request, starting with `agent-workflow-rename` (pull request 1)
 - **Source:** the owner's request of 2026-12-10 to make the kit usable by agent tools other than
   Claude Code, and their answers to draft 3's choices on the same day.
@@ -753,9 +753,53 @@ The execution log lives beside this file, in `2026-12-10-agent-workflow-log.md`,
 
 ## Completion summary
 
-- **Delivered:**
+- **Delivered:** the kit as `agent-workflow`, for Claude Code and Antigravity, alone or together,
+  in five pull requests and two plan updates.
+  - Pull request 1 renamed the repository (T2).
+  - Pull request 2 taught every script both layouts, and the owner reinstalled the workspace guard
+    (T3, T4).
+  - Pull request 3 moved the kit's own files to `.agent-workflow/`, named each repository's tools,
+    and added Antigravity's instructions, rules and skill copies (T5 to T7).
+  - Pull request 4 added the agents from one source per role, both hooks in Antigravity's format,
+    the kit's group in `.agents/hooks.json` and the deny baseline in Antigravity (T8, T9). The owner
+    then reinstalled the workspace guard (T10).
+  - Pull request 5 fixed the `Explore` name and recorded what the owner's checks in Antigravity
+    showed. Every T11 check passed (T1, T11).
+  - The move's sync asks went to the seven kit repositories, and five have synced. The owner's
+    local checkout moved to its new name, and its worktrees were relinked (the rest of T2).
 - **Deviations from the approved plan:**
+  - Decision 6: no session ran `agy`. The Antigravity side was written from its documentation,
+    and the owner ran T1's facts and T11's checks in Antigravity.
+  - The move writes the stubs into every moved repository, and every hook `REVIEW` exits non-zero.
+    The log gives the reasons for both.
+  - The manifest records each rendered file's `sha256`, at the Agentic workflow lead's request, so
+    the baseline report can compare files without running the kit.
+  - In Antigravity, edits under `.agent-workflow/` get `force_ask`, not `ask`, and the agents get
+    `manage_task` with the shell. The sync rewrites the kit's hook group whenever every hook in it
+    is a kit hook.
+  - `git worktree repair` needed each moved worktree's path. With no paths it relinked none.
 - **Follow-ups:**
+  - Two kit repositories have not synced. Their asks are open and name the new path.
+  - Each moved repository drops its stubs with `workflow-kit drop-stubs` once no line names an old
+    path. The repository that holds the baseline report waits until the report stops reading the old
+    layout. A later kit
+    release stops writing stubs once every repository has dropped them.
+  - Known gaps, recorded in the README and the log:
+    - the guard doesn't see Antigravity's `run_workflow`;
+    - the agents' prompts say "Bash";
+    - the guard doesn't deny writing the `.env` files in Antigravity.
 - **Review:**
-- **Checks:**
-- **Missed by:** n/a
+  - Each pull request had a fresh reviewer before it was opened. Pull request 3 had a re-review,
+    and the sync asks' text had one too.
+  - Major findings were reproduced before they were fixed, as failing tests where code was
+    involved:
+    - pull request 3: two;
+    - pull request 4: two (the Stop hook after a cancel, and the kit's hook group);
+    - the sync asks: two (a wrong claim about the lock's `tools` field, and one repository's
+      `gc.py` step).
+  - Details are in the log. No finding was left unconfirmed.
+- **Checks:** pull request 5's final records: `python3 -m unittest discover -s tests` exit 0 (229
+  tests, OK), `uvx ruff@0.17.4 check .` exit 0. `check-workspace-guard` reported the guard current
+  after the reinstall and after the folder move.
+- **Missed by:** n/a. The `Explore` name was found by the owner's checks in T11, which exist to find
+  that kind of difference.
