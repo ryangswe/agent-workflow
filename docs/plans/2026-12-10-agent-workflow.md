@@ -781,9 +781,8 @@ The execution log lives beside this file, in `2026-12-10-agent-workflow-log.md`,
 - **Follow-ups:**
   - Two kit repositories have not synced. Their asks are open and name the new path.
   - Each moved repository drops its stubs with `workflow-kit drop-stubs` once no line names an old
-    path. The repository that holds the baseline report waits until the report stops reading the old
-    layout. A later kit
-    release stops writing stubs once every repository has dropped them.
+    path. The repository that holds the baseline report waits until the report stops reading the
+    old layout. A later kit release stops writing stubs once every repository has dropped them.
   - Known gaps, recorded in the README and the log:
     - the guard doesn't see Antigravity's `run_workflow`;
     - the agents' prompts say "Bash";
