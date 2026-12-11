@@ -717,7 +717,7 @@ T5 to T7 are pull request 3.
 
 ### T11 — Review, documentation and the live check (pull request 4)
 
-- **Status:** Complete, except one recheck after pull request 5, which is whether Antigravity starts the `Explore` subagent by that name
+- **Status:** Complete
 - **Depends on:** T7, T8, T9
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with
