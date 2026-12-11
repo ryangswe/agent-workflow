@@ -27,11 +27,11 @@ layout) that doesn't exclude this guard under either of its paths, and a .claude
 wires it. Every other folder passes, as do bare repositories and submodules.
 
 Antigravity (`guard-default-branch.py --format antigravity`): wired in .agents/hooks.json, it reads
-Antigravity's payload and answers on stdout with {"decision": "deny" | "ask" | "allow", "reason": ...},
+Antigravity's payload and answers on stdout with {"decision": "deny" | "force_ask" | "allow", "reason": ...},
 always exiting 0, because Antigravity ignores any other exit. It applies the same branch rules, and
 two more that Claude Code enforces through .claude/settings.json: the kit's deny baseline (force-push,
 sudo, reading the secret .env files), less any rule listed under "permissions_deny_opt_out", and an
-"ask" before an edit under .agent-workflow/. A crash answers "allow", as above.
+"force_ask" before an edit under .agent-workflow/. A crash answers "allow", as above.
 
 Known gaps: shell writes (sed -i, cat >>) are not judged, only commits and pushes are, so a shell
 write on main is caught when it is committed. The command parser follows `git -C <dir>` and a
@@ -267,8 +267,6 @@ AG_SHELL_TOOLS = {"run_command"}
 AG_EDIT_TOOLS = {"write_file", "edit_file", "write_to_file", "replace_file_content",
                  "multi_replace_file_content", "create_file"}
 AG_READ_TOOLS = {"read_file", "view_file"}
-# The hook matcher in .agents/hooks.json: every tool above, so the guard never runs for the rest.
-AG_MATCHER = "|".join(sorted(AG_SHELL_TOOLS | AG_EDIT_TOOLS | AG_READ_TOOLS))
 
 # The kit's deny baseline, the same rules Claude Code gets in .claude/settings.json and under the same
 # names, so one "permissions_deny_opt_out" list in the kit's config drops a rule in both tools.
@@ -328,6 +326,8 @@ def _antigravity(data: dict, repo: str) -> int:
     skip = _opt_outs(repo)
     if name in AG_SHELL_TOOLS:
         command = args.get("CommandLine") or ""
+        if args.get("Cwd"):  # an older argument the app may still send
+            cwd = args["Cwd"] if os.path.isabs(args["Cwd"]) else os.path.join(cwd, args["Cwd"])
         rule = _denied_command(command, skip)
         if rule:
             return _answer("deny", f"BLOCKED: the kit's deny baseline refuses this command ({rule}). "
@@ -351,7 +351,9 @@ def _antigravity(data: dict, repo: str) -> int:
         real = os.path.realpath(path)
         if (AG_ASK_EDIT not in skip and _inside(real, repo)
                 and ".agent-workflow" in os.path.relpath(real, repo).split(os.sep)):
-            return _answer("ask", "This edits the workflow kit's own folder, whose config holds the shell "
+            # "force_ask" prompts even when the user chose "Always Allow" before, as Claude Code's
+            # ask rule does over its allow rules.
+            return _answer("force_ask", "This edits the workflow kit's own folder, whose config holds the shell "
                                   "commands the Stop checks run. Allow it only if you meant to change them.")
     return _answer("allow")
 

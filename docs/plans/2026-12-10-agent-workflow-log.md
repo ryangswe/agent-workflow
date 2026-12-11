@@ -173,3 +173,31 @@ output from real repositories, and the owner's pre-run report stay in the owner'
   tests feed the documented payloads, run the wired command from the root, from `.agents/` and from
   a subfolder, and check a worktree. The existing Claude Code hook tests pass unchanged. The guard's
   bytes change, so the owner reinstalls the workspace guard after this merges (T10).
+- **Review of pull request 4.** A fresh reviewer checked the diff against the saved documentation
+  and planted six breaks. It found no Critical problems and two Major ones, each reproduced as a
+  failing test before the fix:
+  - Antigravity also calls `Stop` when the user cancels, on an error and at a limit, and while it
+    isn't fully idle. The Stop checks could send a cancelled session back to work. They now run
+    only for a turn that ended on its own (`terminationReason` `NO_TOOL_CALL`) while Antigravity is
+    fully idle.
+  - The kit recognised only today's exact group, so any later fix to a matcher or timeout would have
+    turned every repository into a `REVIEW`. The kit now rewrites its group whenever every hook in
+    it is a kit hook, and reports a group that also holds a hook the repository added.
+
+  Of the minor findings, these are fixed:
+  - The wired command checks that `python3` exists before it runs it.
+  - A test ties the matchers to the scripts' tool sets.
+  - The two broken-file `REVIEW` cases are tested.
+  - Edits to `.agent-workflow/` get `force_ask`, which ignores an earlier "Always Allow", as Claude
+    Code's ask rule does over its allow rules.
+  - The agents get `manage_task` with the shell, as Antigravity's own importer gives them.
+  - The guard honours `run_command`'s older `Cwd` argument.
+
+  These are left for the owner's checks in T11:
+  - The shared instructions name the `Explore` agent, which is `explore` in Antigravity.
+  - The agents' prompts say "Bash".
+  - Antigravity's own deny on reading a file also covers writing it, and the guard doesn't deny
+    writing the `.env` files.
+- **Hashes of rendered files.** At the Agentic workflow lead's request, every manifest entry the
+  kit renders records the hash of its output in `sha256`, so a reader that can't run the kit can
+  still compare. A test fails when a renderer's output and its hash disagree.

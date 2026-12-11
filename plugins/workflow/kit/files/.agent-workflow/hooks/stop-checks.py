@@ -486,13 +486,19 @@ def _from_antigravity(data):
         if path and not os.path.isabs(path):
             path = os.path.join(cwd, path)
     return {"session_id": data.get("conversationId"), "tool_input": {"file_path": path},
-            "stop_hook_active": bool(data.get("continuationActive"))}
+            "stop_hook_active": bool(data.get("continuationActive")),
+            "background_tasks": data.get("fullyIdle") is False}
 
 
 def _antigravity(command, data, started):
     """Run the command on Antigravity's payload. A hold becomes "continue", with the check's record as
     the reason Antigravity shows the agent; everything else lets the call or the stop go ahead."""
     import io
+    if command is cmd_stop and data.get("terminationReason", "NO_TOOL_CALL") != "NO_TOOL_CALL":
+        # Antigravity also calls Stop when the user cancels, on an error and at a limit. Only a turn
+        # that ended on its own is checked, so a cancelled session is never sent back to work.
+        print(json.dumps({"decision": "allow"}))
+        return 0
     held = io.StringIO()
     real_stderr, sys.stderr = sys.stderr, held
     try:

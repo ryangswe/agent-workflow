@@ -249,10 +249,11 @@ def render_claude_agent(entry: dict, tools: tuple[str, ...]) -> bytes:
 
 # Antigravity's subagents. The model follows the tier, and the tools follow the access, using only the
 # tool names in Antigravity's hooks documentation: a name it doesn't know may hang the subagent. As
-# in Claude Code, a read-only agent that holds the shell is read-only by instruction.
+# in Claude Code, a read-only agent that holds the shell is read-only by instruction. As Antigravity's
+# own importer does, the shell comes with manage_task, which reads a command that went on running.
 AG_MODELS = {"frontier": "pro", "strong": "pro", "fast": "flash"}
-AG_AGENT_TOOLS = {"read-only": ["read_file", "run_command", "search_web"],
-                  "edit": ["read_file", "run_command", "search_web", "write_file", "edit_file"]}
+AG_AGENT_TOOLS = {"read-only": ["read_file", "run_command", "manage_task", "search_web"],
+                  "edit": ["read_file", "run_command", "manage_task", "search_web", "write_file", "edit_file"]}
 
 
 def render_antigravity_agent(entry: dict, tools: tuple[str, ...]) -> bytes:
@@ -651,7 +652,8 @@ AG_GUARD_MATCHER = AG_EDIT_MATCHER + "|read_file|run_command|view_file"
 def ag_hook_command(path: str, arg: str = "") -> str:
     tail = f" {arg}" if arg else ""
     return (f'r="$(git rev-parse --show-toplevel 2>/dev/null)" && f="$r/{path}" && [ -f "$f" ] && '
-            f'exec python3 "$f"{tail} --format antigravity; echo \'{{"decision": "allow"}}\'')
+            f'command -v python3 >/dev/null 2>&1 && exec python3 "$f"{tail} --format antigravity; '
+            f'echo \'{{"decision": "allow"}}\'')
 
 
 AG_GUARD_COMMAND = ag_hook_command(GUARD_FILE)
@@ -676,12 +678,33 @@ def agents_hook_group(excluded=()) -> dict:
     return group
 
 
+def _kit_handlers_only(group) -> bool:
+    """Whether every hook in the group is one a kit wrote, whatever its matcher or timeout: so a group
+    an earlier kit wrote is still the kit's to rewrite."""
+    if not isinstance(group, dict):
+        return False
+    handlers = []
+    for event, entries in group.items():
+        if event == "enabled":
+            continue
+        if not isinstance(entries, list):
+            return False
+        for item in entries:
+            if not isinstance(item, dict):
+                return False
+            handlers += item.get("hooks", []) if "hooks" in item else [item]
+    return all(isinstance(h, dict) and isinstance(h.get("command"), str)
+               and ".agent-workflow/hooks/" in h["command"] and "--format antigravity" in h["command"]
+               for h in handlers)
+
+
 def merge_agents_hooks(target: Path, write: bool = True, excluded=()) -> list:
     """Bring the kit's group in .agents/hooks.json up to date, keeping every other group as it is.
 
-    The kit owns its group: it writes the group when it is missing and rewrites it when it is one the
-    kit wrote (for any set of exclusions), dropping an excluded hook. A group the repository changed
-    by hand is left alone and reported. Its "enabled" setting is kept.
+    The kit owns its group. It writes the group when it is missing, and rewrites it whenever every hook
+    in it is one a kit wrote, so an earlier kit's matchers and timeouts are updated and an excluded
+    hook is dropped. A group that also holds a hook the repository added is left alone and reported:
+    the repository's own hooks belong in a group of their own. The group's "enabled" setting is kept.
     """
     path = target / AGENTS_HOOKS
     hooks: dict = {}
@@ -694,20 +717,16 @@ def merge_agents_hooks(target: Path, write: bool = True, excluded=()) -> list:
             return [f"REVIEW    {AGENTS_HOOKS} must hold a JSON object; fix it, then sync again"]
     want = agents_hook_group(excluded)
     have = hooks.get(AGENTS_GROUP)
-    if isinstance(have, dict):
+    if have is not None:
+        if not _kit_handlers_only(have):
+            return [f"REVIEW    {AGENTS_HOOKS}: the {AGENTS_GROUP!r} group holds a hook the kit didn't write; "
+                    f"move it to a group of the repo's own, then sync again. The kit's group is: "
+                    f"{json.dumps(want)}"]
         enabled = {k: v for k, v in have.items() if k == "enabled"}
-        bare = {k: v for k, v in have.items() if k != "enabled"}
-        if bare == want:
+        if {k: v for k, v in have.items() if k != "enabled"} == want:
             return [f"kept     {AGENTS_HOOKS} (already at the kit's baseline)"]
-        kit_written = [agents_hook_group(x) for x in
-                       ((), (GUARD_FILE,), (STOP_FILE,), (GUARD_FILE, STOP_FILE))]
-        if bare not in kit_written:
-            return [f"REVIEW    {AGENTS_HOOKS}: the {AGENTS_GROUP!r} group was changed here; compare it "
-                    f"with the kit's by hand: {json.dumps(want)}"]
-        note = f"merged   {AGENTS_HOOKS} (the {AGENTS_GROUP!r} group now wires only the hooks this repo keeps)"
-        want = {**want, **enabled}
-    elif have is not None:
-        return [f"REVIEW    {AGENTS_HOOKS}: the {AGENTS_GROUP!r} entry isn't a group; fix it by hand"]
+        note = f"merged   {AGENTS_HOOKS} (the {AGENTS_GROUP!r} group brought up to the kit's)"
+        want = {**want, **enabled} if want else want
     elif not want:
         return [f"kept     {AGENTS_HOOKS} (the repo excluded every kit hook)"]
     else:

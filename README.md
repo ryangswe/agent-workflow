@@ -181,14 +181,17 @@ read-only that holds the shell is read-only by instruction.
 keeps every other group there as it is. Its hooks run the same two scripts with
 `--format antigravity`: the branch guard on edits, reads and shell commands, and the Stop checks'
 baseline and Stop hook, each with a 180-second timeout. The command finds the checkout with
-`git rev-parse --show-toplevel`, because Antigravity documents no project-folder variable. A group
-changed by hand is reported, not overwritten.
+`git rev-parse --show-toplevel`, because Antigravity documents no project-folder variable. Sync
+rewrites the kit's group to the current kit's, so put a repository's own hooks in a group of their
+own. A kit group that also holds a hook the repository added is reported, not overwritten. The Stop
+checks run only when a turn ends on its own, never after the user cancels or an error.
 
 The deny baseline is the same list in both tools, with the same opt-out list. Claude Code enforces it
 itself. In Antigravity the guard enforces it, refusing the commands and the reads of the secret files,
 so it is weaker: Antigravity ignores a hook that crashes or exits non-zero, and then the call goes
 ahead. In both tools, a read rule doesn't stop `cat .env` through the shell. An edit under
-`.agent-workflow/` asks first in both tools. In a run where no one can answer, such as a headless one,
+`.agent-workflow/` asks first in both tools (in Antigravity with `force_ask`, which ignores an
+earlier "Always Allow"). In a run where no one can answer, such as a headless one,
 the ask is refused.
 
 To confirm the guard is alive in an Antigravity session, ask the agent to edit a file while the

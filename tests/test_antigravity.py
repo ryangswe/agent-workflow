@@ -25,7 +25,7 @@ from test_kit import PLUGIN, Repo, run  # noqa: E402
 GUARD = ".agent-workflow/hooks/guard-default-branch.py"
 STOP = ".agent-workflow/hooks/stop-checks.py"
 # Every tool name the kit writes for Antigravity must be one its hooks documentation names.
-DOCUMENTED_TOOLS = {"read_file", "write_file", "edit_file", "run_command", "search_web"}
+DOCUMENTED_TOOLS = {"read_file", "write_file", "edit_file", "run_command", "manage_task", "search_web"}
 # The agent files as pull request 3 shipped them; the Claude Code renderer must reproduce them.
 PR3_AGENT_SHA256 = {
     "architect": "e8ed5404252d53101a668691c2f2c7ec0bd335c265c150861229887002c614cd",
@@ -78,6 +78,21 @@ class AgentTests(unittest.TestCase):
     def test_a_description_with_a_colon_stays_one_string(self) -> None:
         fields = header((self.p / ".agents/agents/reviewer.md").read_text())
         self.assertIn(": those are read as diffs only", fields["description"])
+
+    def test_every_rendered_entry_records_the_hash_of_its_output(self) -> None:
+        # Readers that can't run the kit, such as the owner's baseline report, compare against it.
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("wk", str(PLUGIN / "bin/workflow-kit"))
+        spec = importlib.util.spec_from_loader("wk", loader)
+        wk = importlib.util.module_from_spec(spec)
+        loader.exec_module(wk)
+        entries = [e for e in json.loads((PLUGIN / "kit/manifest.json").read_text())["files"] if "render" in e]
+        self.assertGreaterEqual(len(entries), 11)
+        for e in entries:
+            for tools in (("claude",), ("antigravity",), ("claude", "antigravity")):
+                self.assertEqual(wk.sha(wk.entry_bytes(e, tools)), e.get("sha256"),
+                                 f"{e['target']}: update its sha256 in the manifest with the renderer")
 
     def test_a_claude_only_repository_gets_no_antigravity_agents(self) -> None:
         other = Repo()
@@ -145,16 +160,54 @@ class HooksJsonTests(unittest.TestCase):
         self.assertEqual(len(group["PreToolUse"]), 1)
         self.assertIs(group["enabled"], False)
 
-    def test_a_group_changed_by_hand_is_reported_not_overwritten(self) -> None:
+    def test_a_group_an_earlier_kit_wrote_is_brought_up_to_date(self) -> None:
         self.repo.kit("init", "--level", "light", "--tools", "antigravity")
         hooks = self.hooks()
-        hooks["agent-workflow"]["PreToolUse"][0]["hooks"][0]["timeout"] = 5
+        group = hooks["agent-workflow"]
+        # An earlier kit's shape: another matcher and timeout, the same kit commands.
+        group["PreToolUse"][0]["matcher"] = "run_command|write_file"
+        group["Stop"][0]["timeout"] = 60
+        (self.p / ".agents/hooks.json").write_text(json.dumps(hooks))
+        out = self.repo.kit("sync", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("merged   .agents/hooks.json", out.stdout)
+        self.assertIn("edit_file", self.hooks()["agent-workflow"]["PreToolUse"][0]["matcher"])
+        self.assertEqual(self.hooks()["agent-workflow"]["Stop"][0]["timeout"], 180)
+
+    def test_a_hook_of_the_repos_own_inside_the_kits_group_is_reported(self) -> None:
+        self.repo.kit("init", "--level", "light", "--tools", "antigravity")
+        hooks = self.hooks()
+        hooks["agent-workflow"]["Stop"].append({"type": "command", "command": "./mine.sh"})
         (self.p / ".agents/hooks.json").write_text(json.dumps(hooks))
         out = self.repo.kit("sync", "--apply")
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("REVIEW    .agents/hooks.json", out.stdout)
-        self.assertEqual(self.hooks()["agent-workflow"]["PreToolUse"][0]["hooks"][0]["timeout"], 5)
+        self.assertEqual(self.hooks()["agent-workflow"]["Stop"][-1]["command"], "./mine.sh")
 
+    def test_a_broken_hooks_file_is_reported_and_left_alone(self) -> None:
+        self.repo.kit("init", "--level", "light", "--tools", "antigravity")
+        for text in ("{not json", "[1, 2]"):
+            (self.p / ".agents/hooks.json").write_text(text)
+            out = self.repo.kit("sync", "--apply")
+            self.assertNotEqual(out.returncode, 0, text)
+            self.assertIn("REVIEW    .agents/hooks.json", out.stdout)
+            self.assertEqual((self.p / ".agents/hooks.json").read_text(), text)
+
+    def test_the_matchers_name_exactly_the_tools_the_scripts_judge(self) -> None:
+        import importlib.util
+        def load(path: Path):
+            spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+        files = PLUGIN / "kit/files"
+        guard, stop = load(files / GUARD), load(files / STOP)
+        self.repo.kit("init", "--level", "light", "--tools", "antigravity")
+        pre = self.hooks()["agent-workflow"]["PreToolUse"]
+        self.assertEqual(set(pre[0]["matcher"].split("|")),
+                         guard.AG_SHELL_TOOLS | guard.AG_EDIT_TOOLS | guard.AG_READ_TOOLS)
+        self.assertEqual(set(pre[1]["matcher"].split("|")), stop.AG_EDIT_TOOLS)
+        self.assertEqual(guard.AG_EDIT_TOOLS, stop.AG_EDIT_TOOLS)
 
 class GuardTests(unittest.TestCase):
     """The guard's `--format antigravity`, fed the payloads Antigravity's documentation shows."""
@@ -179,7 +232,7 @@ class GuardTests(unittest.TestCase):
         lines = out.stdout.strip().splitlines()
         self.assertEqual(len(lines), 1, f"stdout must hold the answer alone: {out.stdout!r}")
         answer = json.loads(lines[0])
-        self.assertIn(answer["decision"], ("allow", "deny", "ask"))
+        self.assertIn(answer["decision"], ("allow", "deny", "force_ask"))
         return answer
 
     def edit(self, relative: str, tool: str = "write_file") -> str:
@@ -234,7 +287,7 @@ class GuardTests(unittest.TestCase):
 
     def test_edits_to_the_kits_folder_ask_first(self) -> None:
         run("git", "checkout", "-q", "-b", "feature", cwd=self.p)
-        self.assertEqual(self.edit(".agent-workflow/config.json"), "ask")
+        self.assertEqual(self.edit(".agent-workflow/config.json"), "force_ask")
         self.assertEqual(self.edit("docs/notes.md"), "allow")
 
     def test_a_worktree_is_judged_by_its_own_branch(self) -> None:
@@ -249,6 +302,14 @@ class GuardTests(unittest.TestCase):
     def test_garbage_input_is_allowed_with_a_decision(self) -> None:
         out = run(sys.executable, str(self.guard), "--format", "antigravity", stdin="not json")
         self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {"decision": "allow"}))
+
+    def test_an_older_cwd_argument_is_honoured(self) -> None:
+        (self.p / "sub").mkdir()
+        outside = self.repo.tmp / "outside"
+        outside.mkdir()
+        answer = self.call("run_command", {"CommandLine": "git commit -m x", "Cwd": str(self.p / "sub")},
+                           cwd=outside)
+        self.assertEqual(answer["decision"], "deny")
 
     def test_tools_the_guard_doesnt_judge_are_allowed(self) -> None:
         self.assertEqual(self.call("search_web", {"query": "x"})["decision"], "allow")
@@ -344,6 +405,18 @@ class StopChecksTests(unittest.TestCase):
         self.baseline()
         (self.p / "flag").write_text("0\n\n")
         self.assertEqual(self.stop(), {"decision": "allow"})
+
+    def test_a_stop_the_user_or_an_error_caused_is_never_held(self) -> None:
+        self.baseline()
+        (self.p / "flag").write_text("1\n")
+        for reason in ("USER_CANCELED", "ERROR", "MAX_INVOCATIONS"):
+            answer = self.hook("stop", {"hookEventName": "Stop", "fullyIdle": True,
+                                        "terminationReason": reason, "continuationActive": False})
+            self.assertEqual(answer, {"decision": "allow"}, reason)
+        busy = self.hook("stop", {"hookEventName": "Stop", "fullyIdle": False,
+                                  "terminationReason": "NO_TOOL_CALL", "continuationActive": False})
+        self.assertEqual(busy, {"decision": "allow"})
+        self.assertEqual(self.stop()["decision"], "continue")  # the break still holds a normal stop
 
     def test_garbage_input_is_allowed_with_a_decision(self) -> None:
         out = run(sys.executable, str(self.p / STOP), "stop", "--format", "antigravity", stdin="nope")

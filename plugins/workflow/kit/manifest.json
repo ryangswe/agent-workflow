@@ -158,7 +158,8 @@
         "claude"
       ],
       "role": "explore",
-      "render": "claude-agent"
+      "render": "claude-agent",
+      "sha256": "3afae9856a116d7ec4074cbe093f082bb98877fee97cad04751104454cee18c7"
     },
     {
       "target": ".agents/agents/explore.md",
@@ -171,7 +172,8 @@
         "antigravity"
       ],
       "role": "explore",
-      "render": "antigravity-agent"
+      "render": "antigravity-agent",
+      "sha256": "018cc13306969c687842a4acfc303343b7710b42eb59a45ba8b60ba828e99a24"
     },
     {
       "target": ".claude/agents/reviewer.md",
@@ -184,7 +186,8 @@
         "claude"
       ],
       "role": "reviewer",
-      "render": "claude-agent"
+      "render": "claude-agent",
+      "sha256": "3f7c1e7031c6ef0ba40f6a7b208d1bcc588ec44468e67cf4969c8bb861d0185a"
     },
     {
       "target": ".agents/agents/reviewer.md",
@@ -197,7 +200,8 @@
         "antigravity"
       ],
       "role": "reviewer",
-      "render": "antigravity-agent"
+      "render": "antigravity-agent",
+      "sha256": "2d1711811d601809f9b81a4e6c89ef3554909a8b63b6415cdd82dee8799fec48"
     },
     {
       "target": ".claude/rules/unattended-agent-prs.md",
@@ -222,7 +226,8 @@
       ],
       "tools": [
         "antigravity"
-      ]
+      ],
+      "sha256": "b2ec65fbededeabb393c95b8721fa5222f70d128e0f77e121e61fe785aaa03d2"
     },
     {
       "target": ".agents/rules/workflow-decisions.md",
@@ -327,7 +332,8 @@
         "claude"
       ],
       "role": "planner",
-      "render": "claude-agent"
+      "render": "claude-agent",
+      "sha256": "e3ee894156ee5dfde9c1fd297b8ecc4fdf388ed0d8f725403939bd805acfe935"
     },
     {
       "target": ".agents/agents/planner.md",
@@ -339,7 +345,8 @@
         "antigravity"
       ],
       "role": "planner",
-      "render": "antigravity-agent"
+      "render": "antigravity-agent",
+      "sha256": "5783a2a271560d27bfd94e799165866fcfc2ece8b4e149b7312fea7f5c73191a"
     },
     {
       "target": ".claude/agents/architect.md",
@@ -351,7 +358,8 @@
         "claude"
       ],
       "role": "architect",
-      "render": "claude-agent"
+      "render": "claude-agent",
+      "sha256": "e8ed5404252d53101a668691c2f2c7ec0bd335c265c150861229887002c614cd"
     },
     {
       "target": ".agents/agents/architect.md",
@@ -363,7 +371,8 @@
         "antigravity"
       ],
       "role": "architect",
-      "render": "antigravity-agent"
+      "render": "antigravity-agent",
+      "sha256": "4f5de92ccdeee2e03f74728f32f1b26c703b0186c71cca24dcb49c551e352ba3"
     },
     {
       "target": ".claude/agents/executor.md",
@@ -375,7 +384,8 @@
         "claude"
       ],
       "role": "executor",
-      "render": "claude-agent"
+      "render": "claude-agent",
+      "sha256": "ef1ebb56fd8302c4741ca4ef61eb42566298c7d8d4b86de3c8beb140d90d8c8b"
     },
     {
       "target": ".agents/agents/executor.md",
@@ -387,7 +397,8 @@
         "antigravity"
       ],
       "role": "executor",
-      "render": "antigravity-agent"
+      "render": "antigravity-agent",
+      "sha256": "bbaccb72089f906438f4e2c4b78d1162a8ff3b1673c37513db318f5be85eb436"
     },
     {
       "target": ".claude/skills/parallel-work/SKILL.md",
