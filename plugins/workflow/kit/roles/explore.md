@@ -1,9 +1,8 @@
 ---
-name: explore
+name: Explore
 description: Fast, cheap read-only lookup. Use for finding code (files, symbols, call sites, naming conventions) and for fetching one piece of a large doc so the lead never reads it whole — a decision entry from docs/decisions/<theme>.md, one task of a long plan, one section of a long doc. Returns conclusions with path:line, not file dumps. State the breadth wanted ("quick", "medium", "very thorough").
 tier: fast
 access: read-only
-claude.name: Explore
 claude.model: haiku
 claude.effort: low
 claude.omitClaudeMd: true

@@ -470,8 +470,8 @@ In Antigravity it works the same way.
 
 ### T1 — Check Antigravity's contract on a real machine
 
-- **Status:** Handed to the owner (decision 6): no session runs `agy`. The owner checks the
-  **(T1)** facts in Antigravity as part of T11
+- **Status:** Complete: the owner checked the **(T1)** facts in Antigravity on 2026-12-10, as part
+  of T11 (decision 6: no session runs `agy`)
 - **Depends on:** the owner's OK on the pre-run report below
 - **Before any run:** `agy` runs on the owner's machine with their own sign-in, and a run isn't
   confined to its folder. So no session runs `agy` until the owner has read and approved a pre-run
@@ -717,7 +717,7 @@ T5 to T7 are pull request 3.
 
 ### T11 — Review, documentation and the live check (pull request 4)
 
-- **Status:** In progress: pull request 4 merged with the documentation and the review; the owner's live check in Antigravity is next
+- **Status:** Complete, except one recheck after pull request 5: that Antigravity starts the `Explore` subagent by that name
 - **Depends on:** T7, T8, T9
 - **Objective:** Update the README and `docs/workflow.md`, and run the reviewer on the whole diff.
   Then the owner runs Antigravity sessions in two scratch public repositories, one synced with

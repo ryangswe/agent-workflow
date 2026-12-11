@@ -66,7 +66,11 @@ class AgentTests(unittest.TestCase):
         for role, model in models.items():
             text = (self.p / f".agents/agents/{role}.md").read_text()
             fields = header(text)
-            self.assertEqual(fields["name"], role)
+            # Antigravity finds a subagent by its exact name, so it must be the name the shared
+            # instructions use, the same as in Claude Code.
+            claude_name = (self.p / f".claude/agents/{role}.md").read_text().split("\n")[1].removeprefix("name: ")
+            self.assertEqual(fields["name"], claude_name)
+            self.assertEqual(fields["name"], "Explore" if role == "explore" else role)
             self.assertEqual((fields["model"], fields["subagent"], fields["mainAgent"]), (model, True, False))
             self.assertLessEqual(set(fields["tools"]), DOCUMENTED_TOOLS, role)
             writes = {"write_file", "edit_file"} & set(fields["tools"])
@@ -298,6 +302,20 @@ class GuardTests(unittest.TestCase):
         answer = self.call("write_file", {"Path": str(wt / "a.py")}, cwd=wt, guard=wt / GUARD)
         self.assertEqual(answer["decision"], "allow")
         self.assertEqual(self.edit("a.py"), "deny")  # the main checkout is still on main
+
+    def test_a_subagent_worktree_outside_the_repository_is_not_blocked_by_either_copy(self) -> None:
+        # Antigravity's subagents with workspace "branch" or "share" work in a worktree outside the
+        # repository, on a branch of their own, and both copies of the guard run for each call:
+        # the worktree's own and the parent repository's, which may sit on main.
+        wt = self.repo.tmp / "agy-worktrees" / "conv-1"
+        run("git", "worktree", "add", "-q", "-b", "subagent-Branch-Worker-self-1", str(wt), cwd=self.p)
+        for guard in (wt / GUARD, self.guard):
+            self.assertEqual(self.call("edit_file", {"Path": str(wt / "a.py")}, cwd=wt, guard=guard)["decision"],
+                             "allow", guard)
+            self.assertEqual(self.call("run_command", {"CommandLine": "git commit -m x"}, cwd=wt,
+                                       guard=guard)["decision"], "allow", guard)
+        # The parent checkout itself is still guarded.
+        self.assertEqual(self.edit("a.py"), "deny")
 
     def test_garbage_input_is_allowed_with_a_decision(self) -> None:
         out = run(sys.executable, str(self.guard), "--format", "antigravity", stdin="not json")
