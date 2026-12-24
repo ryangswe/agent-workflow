@@ -85,15 +85,17 @@ profiles) and what a new worktree lacks, or delete this comment if none. -->
 - Run `/checkpoint` (the `checkpoint` skill) after each integrated step.
 - **Two strikes:** when the same test, typecheck or build error survives two fix attempts, stop
   patching. Ask `reviewer` (or `architect` when the cause is unclear) for a root-cause read before
-  a third attempt; a worker reports ESCALATE instead.
+  a third attempt; a worker reports ESCALATE instead. If the thread is tangled with failed
+  attempts, hand off or start a clean session from the root cause.
 - Before declaring non-trivial work done, run `reviewer` with fresh context on the plan and the
   diff. Passing tests are not proof. Fix the material findings, re-run the checks.
 - Reproduce a Critical or Major finding before fixing it, preferably as a failing test. One that
   won't reproduce is recorded as `Unconfirmed: <title> (tried: <what>)` in the plan's `Review:`
   line, or in the pull request description when there is no plan, never dropped.
-- Ending a session mid-task, switching topic, or past ~300–400k tokens: run `/handoff` (the
-  `handoff` skill). It records state in the repository and prints a short prompt for the next
-  session. Don't let a conversation be the only place work's state lives.
+- Ending a session mid-task, switching topic, or past ~40–50% of the model's context window (or
+  ~200–300k tokens on 1M-context models): run `/handoff` (the `handoff` skill). It records state in
+  the repository and prints a short prompt for the next session. Don't let a conversation be the
+  only place work's state lives.
 - Weekly, at a handoff, or when `.claude/worktrees/` piles up: run `/gc` (the `gc` skill) to remove
   worktrees and branches whose work is already in the default branch.
 - **Close out:** the plan's `Status:` line and the active list; the execution log compressed into
@@ -103,5 +105,5 @@ profiles) and what a new worktree lacks, or delete this comment if none. -->
   per bug, naming the check that should have caught it, and the fix adds that check (review
   checklist 7).
 
-<!-- Workflow kit (full). `workflow-kit sync` updates the managed files under .claude/; this file
-is the repository's own. -->
+<!-- Workflow kit (full). `workflow-kit sync` updates the managed files under .agent-workflow/ and
+.claude/; this file is the repository's own. -->

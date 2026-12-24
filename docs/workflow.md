@@ -63,7 +63,7 @@ flowchart TB
 
   start --> work --> done --> stop
   stop -- "no" --> work
-  stop -- "task done, topic changes,<br/>~300–400k tokens, end of day" --> handoff
+  stop -- "task done, topic changes,<br/>~40–50% context, end of day" --> handoff
   handoff --> next
 
   classDef you fill:#fff4d6,stroke:#b7791f,stroke-width:2px,color:#5c3d00

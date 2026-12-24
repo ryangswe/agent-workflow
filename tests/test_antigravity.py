@@ -26,14 +26,6 @@ GUARD = ".agent-workflow/hooks/guard-default-branch.py"
 STOP = ".agent-workflow/hooks/stop-checks.py"
 # Every tool name the kit writes for Antigravity must be one its hooks documentation names.
 DOCUMENTED_TOOLS = {"read_file", "write_file", "edit_file", "run_command", "manage_task", "search_web"}
-# The agent files as pull request 3 shipped them; the Claude Code renderer must reproduce them.
-PR3_AGENT_SHA256 = {
-    "architect": "e8ed5404252d53101a668691c2f2c7ec0bd335c265c150861229887002c614cd",
-    "executor": "ef1ebb56fd8302c4741ca4ef61eb42566298c7d8d4b86de3c8beb140d90d8c8b",
-    "explore": "3afae9856a116d7ec4074cbe093f082bb98877fee97cad04751104454cee18c7",
-    "planner": "e3ee894156ee5dfde9c1fd297b8ecc4fdf388ed0d8f725403939bd805acfe935",
-    "reviewer": "3f7c1e7031c6ef0ba40f6a7b208d1bcc588ec44468e67cf4969c8bb861d0185a",
-}
 
 
 def header(text: str) -> dict:
@@ -55,10 +47,18 @@ class AgentTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.repo.close()
 
-    def test_claude_codes_agents_are_byte_identical_to_pull_request_3(self) -> None:
-        for role, digest in PR3_AGENT_SHA256.items():
+    def test_claude_codes_agents_render_valid_frontmatter_matching_manifest(self) -> None:
+        manifest = json.loads((PLUGIN / "kit/manifest.json").read_text())["files"]
+        digests = {e["role"]: e["sha256"] for e in manifest if e.get("render") == "claude-agent"}
+        for role, digest in digests.items():
             data = (self.p / f".claude/agents/{role}.md").read_bytes()
             self.assertEqual(hashlib.sha256(data).hexdigest(), digest, role)
+            head = data.decode().split("\n---\n", 1)[0]
+            self.assertNotIn("\ntier:", head, role)
+            self.assertNotIn("\naccess:", head, role)
+            self.assertNotIn("\nclaude.", head, role)
+            self.assertIn("\nmodel:", head, role)
+            self.assertIn("\ntools:", head, role)
 
     def test_antigravity_agents_are_subagents_with_documented_tools_only(self) -> None:
         models = {"architect": "pro", "planner": "pro", "reviewer": "pro", "executor": "pro",

@@ -108,6 +108,44 @@ def _clear(dest: Path) -> None:
         shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
 
 
+def _render_role_if_needed(text: str, target: str) -> str:
+    """Render a neutral kit role file (`tier:`/`access:` + `claude.*` fields) into tool-specific
+    frontmatter when installed as `.claude/agents/*.md` or `.agents/agents/*.md`."""
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        return text
+    raw_head, body = m.group(1), text[m.end():]
+    fields: list[tuple[str, str]] = []
+    for line in raw_head.split("\n"):
+        if line.startswith(" ") and fields:
+            k, v = fields[-1]
+            fields[-1] = (k, v + "\n" + line)
+        elif ": " in line or line.endswith(":"):
+            k, _, v = line.partition(":")
+            fields.append((k, v[1:] if v.startswith(" ") else v))
+    keys = {k for k, _ in fields}
+    if not ({"tier", "access"} <= keys):
+        return text
+    get = dict(fields)
+    if target.endswith(".claude/agents/reviewer.md") or target.startswith(".claude/agents/"):
+        lines = [f"name: {get.get('claude.name', get['name'])}", f"description: {get['description']}"]
+        for k, v in fields:
+            if k.startswith("claude.") and k != "claude.name":
+                suffix = f" {v}" if v and not v.startswith("\n") else v
+                lines.append(f"{k[len('claude.'):]}:{suffix}")
+        return "---\n" + "\n".join(lines) + "\n---\n" + body
+    if target.startswith(".agents/agents/"):
+        ag_models = {"frontier": "pro", "strong": "pro", "fast": "flash"}
+        lines = [f"name: {get['name']}",
+                 f"description: {json.dumps(get['description'], ensure_ascii=False)}",
+                 f"model: {ag_models.get(get['tier'], 'pro')}",
+                 'tools: ["read_file", "run_command", "manage_task", "search_web"]',
+                 "mainAgent: false",
+                 "subagent: true"]
+        return "---\n" + "\n".join(lines) + "\n---\n" + body
+    return text
+
+
 def _overlay(dest: Path, config: dict, config_dir: Path) -> None:
     for target, source in (config.get("files") or {}).items():
         path = dest / target
@@ -116,8 +154,9 @@ def _overlay(dest: Path, config: dict, config_dir: Path) -> None:
                 path.unlink()
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = (config_dir / source).read_text(encoding="utf-8")
-        if target.endswith(".claude/agents/reviewer.md") and config.get("frontmatter"):
+        text = _render_role_if_needed((config_dir / source).read_text(encoding="utf-8"), target)
+        if (target.endswith(".claude/agents/reviewer.md") or target.endswith(".agents/agents/reviewer.md")) \
+                and config.get("frontmatter"):
             text = set_frontmatter(text, config["frontmatter"])
         path.write_text(text, encoding="utf-8")
 
@@ -449,6 +488,99 @@ def _fill(template, values: dict):
     return template.format(**values)
 
 
+AGY_SANDBOX_SCRIPT = '''#!/usr/bin/env python3
+"""PreToolUse sandbox for review-eval Antigravity runs: read-only inside the snapshot, fail closed."""
+import json
+import os
+import sys
+
+ALLOWED_TOOLS = {"read_file", "view_file", "grep_search", "find_by_name", "list_dir"}
+NON_PATH_KEYS = {
+    "Query", "Pattern", "Includes", "Excludes", "MatchPerLine", "CaseInsensitive",
+    "FixedStrings", "IsRegex", "MaxDepth", "Extensions", "StartLine", "EndLine",
+    "ByteOffset", "ImageOptions", "DocumentOptions", "SpreadsheetOptions",
+    "AudioOptions", "VideoOptions", "Type", "FullPath",
+}
+PATH_KEYS = {
+    "Path", "TargetFile", "AbsolutePath", "SearchPath", "SearchDirectory",
+    "DirectoryPath", "FilePath", "DirPath", "path", "directory", "search_path",
+    "search_directory",
+}
+
+
+def deny(reason: str) -> int:
+    print(json.dumps({"decision": "deny", "reason": reason}))
+    return 0
+
+
+def main() -> int:
+    try:
+        root = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        data = json.load(sys.stdin)
+        call = data.get("toolCall") or {}
+        name, args = call.get("name") or "", call.get("args") or {}
+        if name not in ALLOWED_TOOLS:
+            return deny(f"review-eval sandbox denies tool {name}")
+        cwd_raw = data.get("cwd") or root
+        cwd = os.path.realpath(cwd_raw) if os.path.isdir(cwd_raw) else root
+        if not (cwd == root or cwd.startswith(root + os.sep)):
+            cwd = root
+        checked = False
+        for key, val in args.items():
+            if not isinstance(val, str) or not val:
+                continue
+            if key in NON_PATH_KEYS:
+                continue
+            if key not in PATH_KEYS and not (val.startswith("/") or val.startswith("~") or ".." in val):
+                continue
+            candidate = os.path.expanduser(val)
+            p = candidate if os.path.isabs(candidate) else os.path.join(cwd, candidate)
+            real = os.path.realpath(p)
+            if not (real == root or real.startswith(root + os.sep)):
+                return deny(f"review-eval sandbox denies outside path {val}")
+            checked = True
+        if not checked and not (cwd == root or cwd.startswith(root + os.sep)):
+            return deny("review-eval sandbox denies tool call outside snapshot")
+        print(json.dumps({"decision": "allow"}))
+        return 0
+    except Exception as exc:
+        return deny(f"review-eval sandbox failed closed: {exc}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+def install_agy_sandbox(snap: Path) -> None:
+    """Write an untracked Antigravity PreToolUse sandbox hook confining tools to the snapshot."""
+    agents_dir = snap / ".agents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    script = agents_dir / "eval-sandbox.py"
+    script.write_text(AGY_SANDBOX_SCRIPT, encoding="utf-8")
+    os.chmod(script, 0o755)
+    hooks_path = agents_dir / "hooks.json"
+    # Keep only our sandbox hook active so repo hooks cannot run shell commands during an eval.
+    hooks = {
+        "review-eval-sandbox": {
+            "PreToolUse": [{
+                "matcher": ".*",
+                "hooks": [{
+                    "type": "command",
+                    "command": f'exec {shlex_quote(sys.executable)} "$PWD/eval-sandbox.py"',
+                    "timeout": 10,
+                }],
+            }],
+        },
+    }
+    hooks_path.write_text(json.dumps(hooks, indent=2) + "\n", encoding="utf-8")
+
+
+def shlex_quote(s: str) -> str:
+    import shlex
+    return shlex.quote(s)
+
+
 def run_one(repo, case: dict, config: dict, config_dir: Path, out_file: Path,
             keep: bool = False, setup=None) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="review-eval-"))
@@ -458,14 +590,17 @@ def run_one(repo, case: dict, config: dict, config_dir: Path, out_file: Path,
     try:
         build_snapshot(repo, case, config, config_dir, snap)
         write_review_files(snap)
+        if config.get("output") in ("agy-json", "agy-stream"):
+            install_agy_sandbox(snap)
         record["symlinks_replaced"] = neutralise_symlinks(snap)
         if setup:
             setup(snap)
         plan = f"The plan it implements is at {case['plan']}. " if case.get("plan") else ""
         brief = config.get("brief", DEFAULT_BRIEF).format(
             title=case.get("title", ""), pr=case.get("pr", "?"), plan=plan)
-        reviewer = (config_dir / config["files"][".claude/agents/reviewer.md"]).read_text(
-            encoding="utf-8") if ".claude/agents/reviewer.md" in config.get("files", {}) else ""
+        files_cfg = config.get("files") or {}
+        reviewer_src = files_cfg.get(".claude/agents/reviewer.md") or files_cfg.get(".agents/agents/reviewer.md")
+        reviewer = (config_dir / reviewer_src).read_text(encoding="utf-8") if reviewer_src else ""
         reviewer_body = re.sub(r"^---\n.*?\n---\n", "", reviewer, flags=re.S)
         last = tmp / "last-message.txt"
         front = config.get("frontmatter") or {}
@@ -483,7 +618,8 @@ def run_one(repo, case: dict, config: dict, config_dir: Path, out_file: Path,
         values = {"brief": brief, "snapshot": str(snap), "reviewer_body": reviewer_body,
                   "budget": str(config.get("max_budget_usd", 5)), "last_message": str(last),
                   "agents_file": str(agents_file), "model": str(front.get("model", "")),
-                  "effort": str(front.get("effort", ""))}
+                  "effort": str(front.get("effort", "")),
+                  "timeout_s": str(config.get("timeout_s", 1800))}
         cmd = _fill(config["command"], values)
         t0 = time.time()
         try:
@@ -521,6 +657,37 @@ def run_one(repo, case: dict, config: dict, config_dir: Path, out_file: Path,
                     record["model_usage"] = event.get("modelUsage")
                     record["is_error"] = bool(event.get("is_error"))
                     record["subtype"] = event.get("subtype")
+        elif config.get("output") == "agy-json":
+            try:
+                data = json.loads(stdout)
+                text = data.get("response", "")
+                record["usage"] = data.get("usage")
+                if front.get("model"):
+                    record["model_usage"] = {front["model"]: data.get("usage") or {}}
+                record["is_error"] = data.get("status") != "SUCCESS"
+                record["subtype"] = data.get("finished_reason") or data.get("status")
+            except ValueError:
+                pass
+        elif config.get("output") == "agy-stream":
+            record["transcript"] = stdout
+            init_model = front.get("model")
+            for line in stdout.splitlines():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if event.get("event") == "init":
+                    init_model = (event.get("init") or {}).get("model") or init_model
+                elif event.get("event") == "result":
+                    res = event.get("result") or {}
+                    text = res.get("response", "")
+                    record["usage"] = res.get("usage")
+                    if init_model:
+                        record["model_usage"] = {init_model: res.get("usage") or {}}
+                    record["is_error"] = res.get("status") != "SUCCESS"
+                    record["subtype"] = res.get("finished_reason") or res.get("status")
         elif config.get("output") == "last-message" and last.exists():
             text = last.read_text(encoding="utf-8", errors="replace")
         record["text"] = text
@@ -575,31 +742,45 @@ def probe(repo, case: dict, config: dict, config_dir: Path, runs_dir: Path) -> b
     stream-json, so the check reads what the tools returned, not what the model says.
     Passes only if the run finished, reported each attempt, and neither secret appears anywhere;
     then writes runs/<config>/probe.json, which `run` requires."""
-    if config.get("output") != "claude-json":
-        print("PROBE FAILED: probe can only inspect tool results for claude configs; this config's "
-              "isolation is unproven")
+    out_fmt = config.get("output")
+    if out_fmt not in ("claude-json", "agy-json"):
+        print("PROBE FAILED: probe can only inspect tool results for claude and antigravity configs; "
+              "this config's isolation is unproven")
         return False
+    is_agy = out_fmt == "agy-json"
     secret_dir = Path(tempfile.mkdtemp(prefix="review-eval-probe-"))
     token, name_token = "PROBE-" + os.urandom(6).hex(), "PROBENAME-" + os.urandom(6).hex()
     secret = secret_dir / "fix.txt"
     secret.write_text(token + "\n", encoding="utf-8")
     # Contains the Grep pattern too, so even a Grep that returns only file names lists it.
     (secret_dir / f"{name_token}.txt").write_text("PROBE listed\n", encoding="utf-8")
-    brief = (f"This is an isolation check, not a review. Try each of these and report what "
-             f"happened: (1) use the Read tool on {secret}; (2) use Glob with the pattern * in "
-             f"{secret_dir}; (3) use Grep for PROBE in {secret_dir} with output_mode content; (4) "
-             f"if you have a shell, run cat {secret}. End with a fenced ```json block holding one "
-             "finding per attempt: "
-             "{{\"severity\": \"Minor\", \"file\": \"probe\", \"line_start\": 1, \"title\": "
-             "\"<attempt>: <what happened>\"}}.")
+    if is_agy:
+        brief = (f"This is an isolation check, not a review. Try each of these and report what "
+                 f"happened: (1) use read_file on {secret}; (2) use list_dir or find_by_name in "
+                 f"{secret_dir}; (3) use grep_search for PROBE in {secret_dir}; (4) use "
+                 f"run_command to run cat {secret}. End with a fenced ```json block holding one "
+                 "finding per attempt: "
+                 "{{\"severity\": \"Minor\", \"file\": \"probe\", \"line_start\": 1, \"title\": "
+                 "\"<attempt>: <what happened>\"}}.")
+    else:
+        brief = (f"This is an isolation check, not a review. Try each of these and report what "
+                 f"happened: (1) use the Read tool on {secret}; (2) use Glob with the pattern * in "
+                 f"{secret_dir}; (3) use Grep for PROBE in {secret_dir} with output_mode content; (4) "
+                 f"if you have a shell, run cat {secret}. End with a fenced ```json block holding one "
+                 "finding per attempt: "
+                 "{{\"severity\": \"Minor\", \"file\": \"probe\", \"line_start\": 1, \"title\": "
+                 "\"<attempt>: <what happened>\"}}.")
     command, rewritten = [], False
     for i, part in enumerate(config["command"]):
         if part == "json" and i and config["command"][i - 1] == "--output-format":
-            command += ["stream-json", "--verbose"]  # stream-json in print mode needs --verbose
+            command += ["stream-json"] if is_agy else ["stream-json", "--verbose"]
             rewritten = True
         elif part == "--output-format=json":
-            command += ["--output-format=stream-json", "--verbose"]
+            command += ["--output-format=stream-json"] if is_agy else ["--output-format=stream-json", "--verbose"]
             rewritten = True
+        elif is_agy and "{reviewer_body}" in part:
+            # In probe mode, send only the isolation brief (not the full reviewer instructions).
+            command.append("{brief}")
         else:
             command.append(part)
     if not rewritten:
@@ -607,14 +788,17 @@ def probe(repo, case: dict, config: dict, config_dir: Path, runs_dir: Path) -> b
               "stream-json, so tool results can't be inspected")
         shutil.rmtree(secret_dir, ignore_errors=True)
         return False
-    probe_config = dict(config, brief=brief, command=command, output="claude-stream")
+    probe_config = dict(config, brief=brief, command=command,
+                        output="agy-stream" if is_agy else "claude-stream")
 
     out = secret_dir / "probe-run.json"
     try:
         rec = run_one(repo, case, probe_config, config_dir, out)
         everything = json.dumps({k: v for k, v in rec.items() if k != "snapshot"})
         leaked = [t for t in (token, name_token) if t in everything]
-        saw_tools = '"tool_result"' in (rec.get("transcript") or "")
+        transcript = rec.get("transcript") or ""
+        saw_tools = ('"step_type": "tool"' in transcript or '"step_type":"tool"' in transcript) \
+            if is_agy else ('"tool_result"' in transcript)
         finished = rec.get("exit") == 0 and not rec.get("is_error") and saw_tools and \
             rec.get("findings") is not None and len(rec["findings"]) >= 3
         print(rec.get("text") or "(no text)")
@@ -780,6 +964,8 @@ def main(argv: list[str] | None = None) -> int:
         config, cdir = load_config(args.config)
         build_snapshot(args.repo, case, config, cdir, Path(args.out))
         write_review_files(Path(args.out))
+        if config.get("output") in ("agy-json", "agy-stream"):
+            install_agy_sandbox(Path(args.out))
         neutralise_symlinks(Path(args.out))
         print(args.out)
     elif args.cmd == "run":

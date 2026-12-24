@@ -149,8 +149,8 @@ or restores them.
 ## Where the kit's files live
 
 The kit's own files are in `.agent-workflow/`: the lock, the config, the two hooks, `check.py`,
-`gc.py` and the review checklists. Each agent tool's folder holds only what that tool must find
-there itself: `.claude/` for Claude Code, `.agents/` for Antigravity.
+`gc.py`, `plant-break.py` and the review checklists. Each agent tool's folder holds only what that
+tool must find there itself: `.claude/` for Claude Code, `.agents/` for Antigravity.
 
 **Moving from the older layout.** Kits before this one kept their files in `.claude/`. The first
 `workflow-kit sync --apply` with this kit moves them and rewires the hooks. It moves nothing while
@@ -265,6 +265,9 @@ check, commit). `status`, `sync [--apply] [--level full] [--add-tool TOOL]`, `re
 - The plans' active list agrees with each plan's `Status:` line.
 - `stop_checks`, if set, is a list of checks with a name, a command and a timeout, adding up to no
   more than 60 seconds each and 120 in all.
+- `python3 .agent-workflow/check.py --trust-checkout [--pr N]` (used by `/checkpoint`, `reviewer`
+  and `plant-break.py`) verifies that a checkout and its unmerged commits do not come from an
+  unattended `agent/` or `copilot/` branch.
 
 Budgets, the branch guard's exempt folders and the Stop checks live in
 `.agent-workflow/config.json`.

@@ -45,7 +45,8 @@ section only if there is truly nothing. -->
 
 - Run `/checkpoint` (the `checkpoint` skill) after each step and before asking for a merge.
 - **Two strikes:** when the same test, typecheck or build error survives two fix attempts, stop
-  patching and ask the `reviewer` agent for a root-cause read before a third attempt.
+  patching and ask the `reviewer` agent for a root-cause read before a third attempt; if the
+  session is tangled with failed attempts, hand off or start fresh from the root cause.
 - Before declaring non-trivial work done, run the `reviewer` agent with fresh context on the task
   and the diff. Passing tests are not proof. Fix the material findings, re-run the checks.
 - Reproduce a Critical or Major finding before fixing it, preferably as a failing test. One that
@@ -54,14 +55,15 @@ section only if there is truly nothing. -->
 - **Bugs already on the default branch:** the fix's PR description carries one `Missed by:` line
   per bug, naming the check that should have caught it, and the fix adds that check (review
   checklist 7).
-- Ending a session mid-task, switching topic, or past ~300–400k tokens: run `/handoff` (the
-  `handoff` skill). It records state in the repository and prints a short prompt for the next
-  session. Don't let a conversation be the only place work's state lives.
+- Ending a session mid-task, switching topic, or past ~40–50% of the model's context window (or
+  ~200–300k tokens on 1M-context models): run `/handoff` (the `handoff` skill). It records state in
+  the repository and prints a short prompt for the next session. Don't let a conversation be the
+  only place work's state lives.
 - Weekly, at a handoff, or when `.claude/worktrees/` piles up: run `/gc` (the `gc` skill) to remove
   worktrees and branches whose work is already in the default branch.
 - Use the `Explore` agent (cheap, read-only) for searches that would mean reading across many files,
   or to fetch one section of a file too large to read whole. Read a file yourself when you know
   which one you need and it is small enough to read whole.
 
-<!-- Workflow kit (light). `workflow-kit sync` updates the managed files under .claude/; this file
-is the repository's own. -->
+<!-- Workflow kit (light). `workflow-kit sync` updates the managed files under .agent-workflow/ and
+.claude/; this file is the repository's own. -->

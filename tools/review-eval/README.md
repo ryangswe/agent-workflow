@@ -7,7 +7,7 @@ bug's lines. Controls, PRs that nothing later fixed, measure how much a reviewer
 is nothing known to find.
 
 Standard-library Python 3.9+. Runs happen on the machine with the target checkout and the
-reviewers' logins (`claude` for the committed configs).
+reviewers' logins (`claude` and `agy` for the committed configs).
 
 ## Files
 
@@ -17,7 +17,10 @@ reviewers' logins (`claude` for the committed configs).
   This repository is public; a private repository's commit ids, paths and bug descriptions never
   belong here.
 - `configs/*.json`: one reviewer setup each: the files installed into the snapshot, the model and
-  effort, and the command. `A-opus` is the baseline: the kit's reviewer and checklists as they are.
+  effort, and the command. `A-opus` is the baseline (the kit's `kit/roles/reviewer.md` and
+  checklists as they are), `A-nochecklists` tests dropping the checklists, `B-sonnet` runs Sonnet,
+  and `C-antigravity` runs a cross-model reviewer on Antigravity (`agy -p`, Gemini Neon High).
+  Neutral role files under `kit/roles/` are rendered into tool frontmatter automatically.
 - `candidates/<name>/`: a changed reviewer or checklist to measure before it goes into the kit,
   installed by a config of the same idea. When a candidate wins, its change moves into
   `plugins/workflow/kit/files/` and the folder goes.
@@ -34,10 +37,13 @@ reviewers' logins (`claude` for the committed configs).
   nothing but the diff and the files before the change, and a shell (git included) can read
   outside the snapshot in more ways than any allow list closes. Instead each run writes
   `.review/pr.diff`, `.review/commit.txt` and `.review/base/<path>` (the version before the change
-  of each modified or deleted file) into the snapshot, untracked, and the reviewer gets Read, Glob
-  and Grep only. `--restricted` confines those to the snapshot folder and ignores the settings
-  files of the user and of the snapshot, and `--strict-mcp-config` loads no MCP servers. The
-  reviewer cannot run tests, install anything or reach the network.
+  of each modified or deleted file) into the snapshot, untracked. For Claude configs, the reviewer
+  gets Read, Glob and Grep only, `--restricted` confines those to the snapshot folder and ignores
+  the settings files of the user and of the snapshot, and `--strict-mcp-config` loads no MCP
+  servers. For Antigravity configs (`output: "agy-json"`), `review_eval.py` installs a fail-closed
+  PreToolUse hook (`.agents/hooks.json` + `.agents/eval-sandbox.py`) that allows only read-only
+  file/search tools resolving inside the snapshot and denies shell, edit, web and outside-path
+  calls. The reviewer cannot run tests, install anything or reach the network.
 - **Symlinks cannot lead out.** Before the reviewer starts, every symlink in the working tree that
   resolves outside the snapshot is replaced by a text file naming its target (recorded in the run
   as `symlinks_replaced`).
@@ -48,8 +54,9 @@ reviewers' logins (`claude` for the committed configs).
   passes only if the run finished, used its tools, reported its attempts, and neither secret
   appears anywhere.
   `run` refuses a config until its probe has passed, unless `--skip-probe`. A pass is tied to the
-  config, its installed files, this tool's code and the `claude` version, so changing any of them
-  needs a new probe. Only claude configs can be probed; another tool's isolation stays unproven.
+  config, its installed files, this tool's code and the CLI version, so changing any of them needs
+  a new probe. Both `claude-json` and `agy-json` configs can be probed; other tools' isolation stays
+  unproven.
 - **Same reviewer for every config except what the config changes.** The config's `reviewer.md`
   and `review-checklists.md` are written into both commits, so they never appear in the diff under
   review, and the reviewer is passed with `--agents` and `--agent reviewer`, with `--model` and

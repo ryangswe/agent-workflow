@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: End a session so a fresh one can pick the work up — record where things stand in the repository (the plan, decisions, a commit), push, and print a short starting prompt that points there. Use when the owner asks for a handoff, is stopping for the day mid-task, is switching topic, or the session has grown long (around 300–400k tokens) or a context-size warning shows.
+description: End a session so a fresh one can pick the work up — record where things stand in the repository (the plan, decisions, a commit), push, and print a short starting prompt that points there. Use when the owner asks for a handoff, is stopping for the day mid-task, is switching topic, or the session has grown past ~40–50% of the model's context window (or ~200–300k tokens on 1M-context models) or a context-size warning shows.
 ---
 
 # Handoff

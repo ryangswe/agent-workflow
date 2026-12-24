@@ -148,6 +148,16 @@
       "executable": true
     },
     {
+      "target": ".agent-workflow/plant-break.py",
+      "source": ".agent-workflow/plant-break.py",
+      "mode": "managed",
+      "levels": [
+        "light",
+        "full"
+      ],
+      "executable": true
+    },
+    {
       "target": ".claude/agents/explore.md",
       "mode": "managed",
       "levels": [
@@ -187,7 +197,7 @@
       ],
       "role": "reviewer",
       "render": "claude-agent",
-      "sha256": "3f7c1e7031c6ef0ba40f6a7b208d1bcc588ec44468e67cf4969c8bb861d0185a"
+      "sha256": "8241f996efafe29326fa6a7c9c52aa95952a3011ce9f48b7006d7f4f3ac6a90e"
     },
     {
       "target": ".agents/agents/reviewer.md",
@@ -201,7 +211,7 @@
       ],
       "role": "reviewer",
       "render": "antigravity-agent",
-      "sha256": "2d1711811d601809f9b81a4e6c89ef3554909a8b63b6415cdd82dee8799fec48"
+      "sha256": "33a87bc59a7a18068ee7c77e924f6995e899fd0548ba8f860a840c3b72a802ab"
     },
     {
       "target": ".claude/rules/unattended-agent-prs.md",
@@ -385,7 +395,7 @@
       ],
       "role": "executor",
       "render": "claude-agent",
-      "sha256": "ef1ebb56fd8302c4741ca4ef61eb42566298c7d8d4b86de3c8beb140d90d8c8b"
+      "sha256": "8d85077ad563efe601ebdbbf5f20991836c98a341a2250e4f6faf6aa2a65bf30"
     },
     {
       "target": ".agents/agents/executor.md",
@@ -398,7 +408,7 @@
       ],
       "role": "executor",
       "render": "antigravity-agent",
-      "sha256": "bbaccb72089f906438f4e2c4b78d1162a8ff3b1673c37513db318f5be85eb436"
+      "sha256": "32ae63cbc1bfc16f157e65d34c18ed410f2f48b301fa707c4f3e82f1f9d792ff"
     },
     {
       "target": ".claude/skills/parallel-work/SKILL.md",
