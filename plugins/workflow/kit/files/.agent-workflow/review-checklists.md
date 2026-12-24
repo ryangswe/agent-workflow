@@ -1,6 +1,7 @@
 # Review checklists
 
-The reviewer (`.claude/agents/reviewer.md`) reads this file on every review. Checklists 1 to 6 each
+The `reviewer` agent (`.claude/agents/reviewer.md` or `.agents/agents/reviewer.md`) reads this file
+on every review. Checklists 1 to 6 each
 target one kind of risk, and checklist 7 checks how a bug that was already on the default branch got
 through. Most bugs that reviews missed were orderings and lifecycles nobody asked about: a late
 message from a replaced socket, a failed load that left the loop running, a publish step that ran
@@ -113,7 +114,8 @@ third-party code, or changes a hook or the `stop_checks` in `.agent-workflow/con
    query string, a Referer header, a status command's output or a published file?
 4. Are new permissions, origins or network destinations needed, and as narrow as they can be?
 5. Is copied or newly added third-party code under a compatible licence, from a pinned source?
-6. Does the diff change a hook, its wiring in `.claude/settings.json`, or a `stop_checks` command?
+6. Does the diff change a hook, its wiring in `.claude/settings.json` or `.agents/hooks.json`, or a
+   `stop_checks` command?
    Those run on the developer's machine with their credentials and without a permission prompt, so
    read each command as code that will run there.
 

@@ -1800,5 +1800,113 @@ class KitConsistencyTests(unittest.TestCase):
                     self.assertIn(f"`{name}`", text, f"CLAUDE.{level}.md must name `{name}`")
 
 
+class TrustCheckoutAndPlantBreakTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.p = self.repo.path
+        self.repo.kit("init", "--level", "light", "--tools", "claude,antigravity")
+        (self.p / ".gitignore").write_text("__pycache__/\n")
+        (self.p / "src").mkdir()
+        (self.p / "src/calc.py").write_text("def add(a, b):\n    return a + b\n")
+        (self.p / "tests").mkdir()
+        (self.p / "tests/test_calc.py").write_text(
+            "import unittest\nfrom src.calc import add\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(add(2, 3), 5)\n"
+        )
+        run("git", "add", "-A", cwd=self.p)
+        run("git", "commit", "-qm", "init", cwd=self.p)
+        # Add a bare remote so origin/main exists as in real repositories.
+        self.remote = self.repo.tmp / "origin.git"
+        run("git", "init", "--bare", "-q", str(self.remote))
+        run("git", "remote", "add", "origin", str(self.remote), cwd=self.p)
+        run("git", "push", "-q", "-u", "origin", "main", cwd=self.p)
+
+    def tearDown(self) -> None:
+        self.repo.close()
+
+    def trust(self, root: Path | None = None, *extra: str) -> subprocess.CompletedProcess:
+        return run(sys.executable, str(self.p / ".agent-workflow/check.py"),
+                   "--trust-checkout", "--root", str(root or self.p), *extra)
+
+    def test_trust_checkout_accepts_feature_branch_and_rejects_unattended_branches(self) -> None:
+        run("git", "checkout", "-qb", "feature/clean", cwd=self.p)
+        (self.p / "src/calc.py").write_text("def add(a, b):\n    return a + b\n# ok\n")
+        run("git", "commit", "-qam", "clean", cwd=self.p)
+        ok = self.trust()
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("trusted:", ok.stdout)
+
+        # Current branch starting with agent/ or copilot/ fails.
+        for prefix in ("agent/task-1", "copilot/fix-2"):
+            run("git", "checkout", "-qb", prefix, "main", cwd=self.p)
+            bad = self.trust()
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn("UNTRUSTED:", bad.stdout)
+
+        # A feature branch that contains commits from an agent/ branch also fails.
+        (self.p / "src/calc.py").write_text("def add(a, b):\n    return a + b + 0\n")
+        run("git", "commit", "-qam", "unattended work", cwd=self.p)
+        run("git", "checkout", "-qb", "my-wrapper", cwd=self.p)
+        bad_merge = self.trust()
+        self.assertEqual(bad_merge.returncode, 1)
+        self.assertIn("UNTRUSTED:", bad_merge.stdout)
+        self.assertIn("copilot/fix-2", bad_merge.stdout)
+
+    def test_trust_checkout_rejects_local_only_repo_with_agent_branch(self) -> None:
+        run("git", "remote", "remove", "origin", cwd=self.p)
+        run("git", "branch", "agent/old", cwd=self.p)
+        bad = self.trust()
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("UNTRUSTED:", bad.stdout)
+
+    def test_plant_break_enforces_worktree_catches_breaks_and_restores_cleanly(self) -> None:
+        plant = self.p / ".agent-workflow/plant-break.py"
+        # Refuses main checkout (not a linked worktree).
+        r_main = run(sys.executable, str(plant), "--repo", str(self.p), "--file", "src/calc.py",
+                     "--find", "a + b", "--replace", "a - b", "--", sys.executable, "-m", "unittest")
+        self.assertEqual(r_main.returncode, 2)
+        self.assertIn("never the main checkout", r_main.stderr)
+
+        # Create a disposable detached worktree of a feature branch commit.
+        run("git", "checkout", "-qb", "feat", cwd=self.p)
+        wt = self.repo.tmp / "disposable-wt"
+        run("git", "worktree", "add", "--detach", "-q", str(wt), "HEAD", cwd=self.p)
+
+        # Refuses test files.
+        r_test = run(sys.executable, str(plant), "--repo", str(wt), "--file", "tests/test_calc.py",
+                     "--find", "5", "--replace", "6", "--", sys.executable, "-m", "unittest")
+        self.assertEqual(r_test.returncode, 2)
+        self.assertIn("never plant breaks in test", r_test.stderr)
+
+        # Catches a planted break and restores file cleanly.
+        r_caught = run(sys.executable, str(plant), "--repo", str(wt), "--file", "src/calc.py",
+                       "--find", "a + b", "--replace", "a - b", "--",
+                       sys.executable, "-m", "unittest", "discover", "-s", "tests")
+        self.assertEqual(r_caught.returncode, 0, r_caught.stdout + r_caught.stderr)
+        self.assertIn("RESULT: CAUGHT (exit 1)", r_caught.stdout)
+        self.assertIn("FAILED (failures=1)", r_caught.stdout)
+        self.assertIn("CLEANUP: restored src/calc.py, worktree clean", r_caught.stdout)
+        self.assertEqual((wt / "src/calc.py").read_text(), "def add(a, b):\n    return a + b\n")
+        self.assertEqual(run("git", "status", "--porcelain", cwd=wt).stdout, "")
+
+        # Reports NOT CAUGHT when tests pass despite break, and still restores cleanly.
+        r_uncaught = run(sys.executable, str(plant), "--repo", str(wt), "--file", "src/calc.py",
+                         "--line", "2", "--replace-line", "    return b + a", "--",
+                         sys.executable, "-m", "unittest", "discover", "-s", "tests")
+        self.assertEqual(r_uncaught.returncode, 0, r_uncaught.stdout + r_uncaught.stderr)
+        self.assertIn("RESULT: NOT CAUGHT (exit 0)", r_uncaught.stdout)
+        self.assertEqual((wt / "src/calc.py").read_text(), "def add(a, b):\n    return a + b\n")
+
+        # Reports INCONCLUSIVE on timeout and restores cleanly.
+        r_timeout = run(sys.executable, str(plant), "--repo", str(wt), "--file", "src/calc.py",
+                        "--find", "a + b", "--replace", "a - b", "--timeout", "0.3", "--",
+                        sys.executable, "-c", "import time; time.sleep(10)")
+        self.assertEqual(r_timeout.returncode, 0, r_timeout.stdout + r_timeout.stderr)
+        self.assertIn("RESULT: INCONCLUSIVE", r_timeout.stdout)
+        self.assertEqual((wt / "src/calc.py").read_text(), "def add(a, b):\n    return a + b\n")
+
+
 if __name__ == "__main__":
     unittest.main()

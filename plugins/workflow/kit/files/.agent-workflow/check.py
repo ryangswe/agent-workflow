@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check that the workflow's docs and config agree with themselves.
 
-    python3 .agent-workflow/check.py            # from the repository root
+    python3 .agent-workflow/check.py                   # from the repository root
     python3 .agent-workflow/check.py --root DIR
+    python3 .agent-workflow/check.py --trust-checkout [--root DIR] [--pr N]
 
 Copied into the repository by the workflow kit (managed: `workflow-kit sync` updates it). Run it
 in CI or a test so a broken rule fails a build rather than relying on anyone to remember it.
@@ -37,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -353,10 +355,97 @@ def check_old_paths(root: Path, cfg_path: Path, r: Report) -> None:
                                     "to .agent-workflow/")
 
 
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+    )
+
+
+def _is_unattended_ref(ref: str) -> bool:
+    if ref.startswith(("refs/heads/agent/", "refs/heads/copilot/")):
+        return True
+    return ref.startswith("refs/remotes/") and ("/agent/" in ref or "/copilot/" in ref)
+
+
+def _default_full_ref(root: Path) -> tuple[str | None, bool]:
+    """Return (full default ref, has_remote). Full refs prevent a tag from disguising a branch."""
+    remotes = [r for r in _git(root, "remote").stdout.splitlines() if r.strip()]
+    if remotes:
+        candidates: list[str] = []
+        for remote in (["origin"] if "origin" in remotes else []) + [r for r in remotes if r != "origin"]:
+            head = _git(root, "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD").stdout.strip()
+            if head:
+                candidates.append(head)
+            candidates += [f"refs/remotes/{remote}/main", f"refs/remotes/{remote}/master"]
+        for ref in candidates:
+            if _git(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
+                return ref, True
+        return None, True
+    for ref in ("refs/heads/main", "refs/heads/master"):
+        if _git(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
+            return ref, False
+    return None, False
+
+
+def check_trust_checkout(root: Path, pr: str | None = None) -> tuple[bool, str]:
+    """Verify the checkout holds no work from an unattended `agent/` or `copilot/` branch.
+
+    Read-only: checks the PR head branch (when `--pr` is given), the current branch, local
+    unattended branches when no remote exists, and whether any commit in `D..HEAD` belongs to an
+    `agent/` or `copilot/` ref. Returns (trusted, message).
+    """
+    if _git(root, "rev-parse", "--is-inside-work-tree").returncode != 0:
+        return False, "UNTRUSTED: not a git checkout"
+    default_ref, has_remote = _default_full_ref(root)
+    if not default_ref:
+        return False, "UNTRUSTED: cannot determine default branch full ref"
+    if pr is not None:
+        gh = subprocess.run(
+            ["gh", "pr", "view", str(pr), "--json", "headRefName", "--jq", ".headRefName"],
+            cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+        )
+        if gh.returncode != 0:
+            return False, f"UNTRUSTED: could not verify PR #{pr} head branch via gh ({gh.stderr.strip() or 'failed'})"
+        pr_branch = gh.stdout.strip()
+        if pr_branch.startswith(("agent/", "copilot/")):
+            return False, f"UNTRUSTED: PR #{pr} head branch is {pr_branch}"
+    current = _git(root, "branch", "--show-current").stdout.strip()
+    if current.startswith(("agent/", "copilot/")):
+        return False, f"UNTRUSTED: current branch is {current}"
+    if not has_remote:
+        unattended_local = [b.strip() for b in _git(root, "branch", "--list", "agent/*", "copilot/*").stdout.splitlines()
+                            if b.strip()]
+        if unattended_local:
+            return False, ("UNTRUSTED: repository has no remote and holds local unattended branch(es): "
+                           + ", ".join(unattended_local))
+    head_commits = set(_git(root, "rev-list", f"{default_ref}..HEAD").stdout.splitlines())
+    if head_commits:
+        all_refs = _git(root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes").stdout.splitlines()
+        for ref in all_refs:
+            if not _is_unattended_ref(ref):
+                continue
+            ref_commits = set(_git(root, "rev-list", f"{default_ref}..{ref}").stdout.splitlines())
+            overlap = head_commits & ref_commits
+            if overlap:
+                return False, (f"UNTRUSTED: {len(overlap)} commit(s) in {default_ref}..HEAD are also on "
+                               f"unattended branch {ref}")
+    label = current or "detached HEAD"
+    return True, f"trusted: {label} (checked against {default_ref})"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
-    root = Path(parser.parse_args().root).resolve()
+    parser.add_argument("--trust-checkout", action="store_true",
+                        help="verify the checkout holds no work from an unattended agent/ or copilot/ branch")
+    parser.add_argument("--pr", help="with --trust-checkout: also check this PR's head branch via gh")
+    args = parser.parse_args()
+    root = Path(args.root).resolve()
+    if args.trust_checkout:
+        ok, msg = check_trust_checkout(root, pr=args.pr)
+        print(msg)
+        return 0 if ok else 1
     # Earlier kits kept the config at .claude/workflow.json; a repository not yet moved still does.
     cfg_path = next((p for p in (root / ".agent-workflow/config.json", root / ".claude/workflow.json")
                      if p.exists()), root / ".claude/workflow.json")

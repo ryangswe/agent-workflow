@@ -1,0 +1,30 @@
+{
+  "name": "C-antigravity",
+  "about": "Cross-model baseline: the kit's reviewer and review checklists on Antigravity (Gemini Neon, high effort), through agy -p with a snapshot-local PreToolUse sandbox hook.",
+  "files": {
+    ".agents/agents/reviewer.md": "../../../plugins/workflow/kit/roles/reviewer.md",
+    ".agent-workflow/review-checklists.md": "../../../plugins/workflow/kit/files/.agent-workflow/review-checklists.md"
+  },
+  "frontmatter": {
+    "model": "gemini-4-neon-high",
+    "effort": "high"
+  },
+  "timeout_s": 1800,
+  "output": "agy-json",
+  "brief": "Review the change {title} (PR #{pr}). The working tree is the repository after the change. You have no shell, so git is not available: the full diff is in .review/pr.diff, the commit message in .review/commit.txt, and the version before the change of every file it modified or deleted is under .review/base/. Leave .review/ and .agents/eval-sandbox.py out of your findings. {plan}Do not change any file.\n\nAfter your usual report, end with a fenced ```json block holding a list of your findings, one object each: {{\"severity\": \"Critical|Major|Minor\", \"file\": \"path from the repository root\", \"line_start\": n, \"line_end\": n, \"title\": \"...\"}}. Lines are in the file as it stands after the change. Use [] when there are none.",
+  "command": [
+    "agy",
+    "-p",
+    "{reviewer_body}\n\n---\n\n{brief}",
+    "--model",
+    "{model}",
+    "--effort",
+    "{effort}",
+    "--output-format",
+    "json",
+    "--disable-slash-commands",
+    "--sandbox",
+    "--print-timeout",
+    "{timeout_s}s"
+  ]
+}

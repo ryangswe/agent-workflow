@@ -1,6 +1,6 @@
 ---
 name: gc
-description: Clean up what agent work leaves behind — worktrees and local branches whose work is already in the default branch — and list the rest for the owner. Use weekly, at a handoff, when `.claude/worktrees/` has more than a few entries, or when the owner asks to tidy branches or worktrees.
+description: Clean up what agent work leaves behind — worktrees and local branches whose work is already in the default branch — and list the rest for the owner. Use weekly, at a handoff, when worktrees pile up, or when the owner asks to tidy branches or worktrees.
 ---
 
 # Clean up worktrees and branches
@@ -34,5 +34,5 @@ by hand that the script did not mark `safe`.
    there but isn't a worktree any more, `git worktree remove` refuses; use
    `git worktree remove --force <path>` for that path only.
 
-Report the counts from the script's last lines and the disk freed (`du -sh .claude/worktrees`
-before and after), in two or three lines.
+Report the counts from the script's last lines and, if a local worktrees folder such as
+`.claude/worktrees` exists, the disk freed (`du -sh` before and after), in two or three lines.

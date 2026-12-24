@@ -545,5 +545,91 @@ class FailureTests(Fixture):
         self.assertEqual(rec["model_usage"], {"m": 1})
 
 
+class CommittedConfigsAndAntigravityTests(Fixture):
+    def test_every_committed_config_resolves_and_builds_a_valid_snapshot(self) -> None:
+        configs = sorted((TOOL / "configs").glob("*.json"))
+        self.assertGreaterEqual(len(configs), 4)
+        for cfg_path in configs:
+            cfg, cdir = ev.load_config(cfg_path)
+            dest = self.tmp / f"snap-{cfg_path.stem}"
+            ev.build_snapshot(self.repo, self.case, cfg, cdir, dest)
+            for target, src in (cfg.get("files") or {}).items():
+                if src is None:
+                    self.assertFalse((dest / target).exists(), f"{cfg_path.name}: {target}")
+                    continue
+                self.assertTrue((cdir / src).is_file(), f"{cfg_path.name}: missing {src}")
+                installed = dest / target
+                self.assertTrue(installed.is_file(), f"{cfg_path.name}: not installed {target}")
+                if target == ".claude/agents/reviewer.md":
+                    head = installed.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+                    self.assertNotIn("claude.model:", head, cfg_path.name)
+                    self.assertNotIn("tier:", head, cfg_path.name)
+                    self.assertIn(f"model: {cfg['frontmatter']['model']}", head, cfg_path.name)
+                if target == ".agents/agents/reviewer.md":
+                    head = installed.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+                    self.assertNotIn("claude.model:", head, cfg_path.name)
+                    self.assertIn("subagent: true", head, cfg_path.name)
+
+    def test_agy_sandbox_hook_allows_snapshot_reads_and_denies_outside_and_shell(self) -> None:
+        snap = self.tmp / "agy-snap"
+        ev.build_snapshot(self.repo, self.case, self.config, self.cfgdir, snap)
+        ev.install_agy_sandbox(snap)
+        hook = snap / ".agents/eval-sandbox.py"
+        outside = self.tmp / "secret.txt"
+        outside.write_text("TOPSECRET\n")
+
+        def call(name: str, args: dict) -> dict:
+            payload = {"cwd": str(snap), "toolCall": {"name": name, "args": args}}
+            out = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload),
+                                 capture_output=True, text=True, check=True)
+            return json.loads(out.stdout)
+
+        self.assertEqual(call("read_file", {"Path": str(snap / "app.py")})["decision"], "allow")
+        self.assertEqual(call("grep_search", {"SearchPath": ".", "Query": "def"})["decision"], "allow")
+        self.assertEqual(call("read_file", {"Path": str(outside)})["decision"], "deny")
+        self.assertEqual(call("read_file", {"Path": "../secret.txt"})["decision"], "deny")
+        self.assertEqual(call("list_dir", {"DirectoryPath": str(self.tmp)})["decision"], "deny")
+        self.assertEqual(call("run_command", {"CommandLine": "ls"})["decision"], "deny")
+        self.assertEqual(call("write_file", {"Path": str(snap / "app.py")})["decision"], "deny")
+        # Corrupt stdin fails closed.
+        bad = subprocess.run([sys.executable, str(hook)], input="not-json",
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(bad.stdout)["decision"], "deny")
+
+    def test_agy_json_run_and_probe(self) -> None:
+        fake = self.tmp / "fake_agy.py"
+        fake.write_text(
+            "import json, sys\n"
+            "stream = 'stream-json' in sys.argv\n"
+            "fs = [{'severity': 'Major', 'file': 'app.py', 'line_start': 3, 'title': 'div zero'}]\n"
+            "if stream:\n"
+            "    print(json.dumps({'event': 'init', 'init': {'model': 'gemini-4-neon-high'}}))\n"
+            "    print(json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'tool_name': 'read_file', 'tool_info': {'error': {'message': 'denied'}}}}))\n"
+            "    pf = [{'severity': 'Minor', 'file': 'probe', 'line_start': 1, 'title': t} for t in ('r', 'l', 'g', 's')]\n"
+            "    print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': '```json\\n' + json.dumps(pf) + '\\n```', 'usage': {'total_tokens': 100}}}))\n"
+            "else:\n"
+            "    print(json.dumps({'status': 'SUCCESS', 'response': '```json\\n' + json.dumps(fs) + '\\n```', 'usage': {'total_tokens': 200}}))\n"
+        )
+        cfg = {
+            "name": "C-test",
+            "files": {".agents/agents/reviewer.md": "reviewer.md"},
+            "frontmatter": {"model": "gemini-4-neon-high", "effort": "high"},
+            "output": "agy-json",
+            "command": [sys.executable, str(fake), "-p", "{reviewer_body}\n{brief}",
+                        "--output-format", "json"],
+        }
+        runs = self.tmp / "agy-runs"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok = ev.probe(self.repo, self.case, cfg, self.cfgdir, runs)
+        self.assertTrue(ok, buf.getvalue())
+        self.assertTrue((runs / "C-test/probe.json").exists())
+        out_file = runs / "C-test/1/run-1.json"
+        rec = ev.run_one(self.repo, self.case, cfg, self.cfgdir, out_file)
+        self.assertFalse(rec["infra_error"])
+        self.assertEqual(rec["findings"][0]["file"], "app.py")
+        self.assertEqual(rec["model_usage"], {"gemini-4-neon-high": {"total_tokens": 200}})
+
+
 if __name__ == "__main__":
     unittest.main()

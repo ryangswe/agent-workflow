@@ -24,7 +24,9 @@ Promote decisions worth keeping beyond this effort to `docs/decisions.md`.
 
 - **<Risk or question>**: <impact and proposed resolution>
 
-Resolve questions that need the owner before the status moves from Draft to Approved.
+Resolve questions that need the owner before the status moves from Draft to Approved. For work
+touching an external API, CSV/schema importer, third-party dashboard or platform boundary, list each
+assumed contract detail and verify it live before coding or writing unit tests against it.
 
 ## Tasks
 
