@@ -17,8 +17,8 @@ reviewers' logins (`claude` and `agy` for the committed configs).
   This repository is public; a private repository's commit ids, paths and bug descriptions never
   belong here.
 - `configs/*.json`: one reviewer setup each: the files installed into the snapshot, the model and
-  effort, and the command. `A-opus` is the baseline (the kit's `kit/roles/reviewer.md` and
-  checklists as they are), `A-nochecklists` tests dropping the checklists, `B-sonnet` runs Sonnet,
+  effort, and the command. `A-opus` is the rolling Opus baseline, `A-opus-5-6` pins `claude-opus-5-6`
+  with checklists for apples-to-apples comparisons against `A-nochecklists`, `B-sonnet` runs Sonnet,
   and `C-antigravity` runs a cross-model reviewer on Antigravity (`agy -p`, Gemini Neon High).
   Neutral role files under `kit/roles/` are rendered into tool frontmatter automatically.
 - `candidates/<name>/`: a changed reviewer or checklist to measure before it goes into the kit,
@@ -36,8 +36,10 @@ reviewers' logins (`claude` and `agy` for the committed configs).
 - **The reviewer has no shell.** The snapshot holds only the PR's two commits, so git could add
   nothing but the diff and the files before the change, and a shell (git included) can read
   outside the snapshot in more ways than any allow list closes. Instead each run writes
-  `.review/pr.diff`, `.review/commit.txt` and `.review/base/<path>` (the version before the change
-  of each modified or deleted file) into the snapshot, untracked. For Claude configs, the reviewer
+  `.review/pr.diff`, `.review/commit.txt`, `.review/files.txt` (sorted list of tracked files at
+  the PR commit, so reviewers without `Glob`/`Grep` can still discover unchanged callers and tests)
+  and `.review/base/<path>` (the version before the change of each modified or deleted file) into
+  the snapshot, untracked. For Claude configs, the reviewer
   gets Read, Glob and Grep only, `--restricted` confines those to the snapshot folder and ignores
   the settings files of the user and of the snapshot, and `--strict-mcp-config` loads no MCP
   servers. For Antigravity configs (`output: "agy-json"`), `review_eval.py` installs a fail-closed
