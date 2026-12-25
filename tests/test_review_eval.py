@@ -392,6 +392,7 @@ class EndToEndTests(Fixture):
         cfg = self.cfgdir / "t.json"
         cfg.write_text(json.dumps(self.config))
         out = self.tmp / "runs"
+        before_snaps = set(Path(tempfile.gettempdir()).glob("review-eval-*/repo"))
         argv = ["run", "--repo", str(self.repo), "--cases", str(cases), "--config", str(cfg),
                 "--runs", "3", "--out", str(out), "--skip-probe"]
         self.assertEqual(ev.main(argv), 0)
@@ -410,7 +411,8 @@ class EndToEndTests(Fixture):
         table = ev.report(ev.load_cases(cases), out)
         self.assertIn("| 1 | pilot | 3/3 |", table)
         self.assertIn("| T | 1 | n/a | 3 | 0 | 0.25 |", table)
-        self.assertEqual(list(Path(tempfile.gettempdir()).glob("review-eval-*/repo")), [])
+        leaked = set(Path(tempfile.gettempdir()).glob("review-eval-*/repo")) - before_snaps
+        self.assertEqual(leaked, set())
 
 
 class FailureTests(Fixture):
@@ -548,7 +550,7 @@ class FailureTests(Fixture):
 class CommittedConfigsAndAntigravityTests(Fixture):
     def test_every_committed_config_resolves_and_builds_a_valid_snapshot(self) -> None:
         configs = sorted((TOOL / "configs").glob("*.json"))
-        self.assertGreaterEqual(len(configs), 4)
+        self.assertGreaterEqual(len(configs), 5)
         for cfg_path in configs:
             cfg, cdir = ev.load_config(cfg_path)
             dest = self.tmp / f"snap-{cfg_path.stem}"
@@ -569,6 +571,16 @@ class CommittedConfigsAndAntigravityTests(Fixture):
                     head = installed.read_text(encoding="utf-8").split("\n---\n", 1)[0]
                     self.assertNotIn("claude.model:", head, cfg_path.name)
                     self.assertIn("subagent: true", head, cfg_path.name)
+
+    def test_write_review_files_lists_tracked_files_at_pr_commit(self) -> None:
+        snap = self.tmp / "files-snap"
+        ev.build_snapshot(self.repo, self.case, self.config, self.cfgdir, snap)
+        ev.write_review_files(snap)
+        listed = (snap / ".review/files.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("app.py", listed)
+        self.assertIn("util.py", listed)
+        self.assertNotIn("old.py", listed)
+        self.assertFalse(any(p.startswith(".review/") for p in listed))
 
     def test_agy_sandbox_hook_allows_snapshot_reads_and_denies_outside_and_shell(self) -> None:
         snap = self.tmp / "agy-snap"

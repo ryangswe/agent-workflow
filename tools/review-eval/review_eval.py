@@ -46,8 +46,9 @@ FIXED_ENV = {
 DEFAULT_BRIEF = (
     "Review the change {title} (PR #{pr}). The working tree is the repository after the change. "
     "You have no shell, so git is not available: the full diff is in .review/pr.diff, the commit "
-    "message in .review/commit.txt, and the version before the change of every file it modified or "
-    "deleted is under .review/base/. Leave .review/ out of your findings. {plan}"
+    "message in .review/commit.txt, the list of tracked files in .review/files.txt, and the "
+    "version before the change of every file it modified or deleted is under .review/base/. Leave "
+    ".review/ out of your findings. {plan}"
     "Do not change any file.\n\n"
     "After your usual report, end with a fenced ```json block holding a list of your findings, "
     "one object each: {{\"severity\": \"Critical|Major|Minor\", \"file\": \"path from the "
@@ -203,13 +204,20 @@ def build_snapshot(repo, case: dict, config: dict, config_dir: Path, dest: Path)
 
 def write_review_files(snap: Path) -> None:
     """What the reviewer would get from git, as files, so it needs no shell: the diff, the commit
-    message and the base version of every changed file. Untracked, so not part of the diff."""
+    message, the tracked file list and the base version of every changed file. Untracked, so not
+    part of the diff."""
     review = snap / ".review"
     review.mkdir()
     (review / "pr.diff").write_bytes(git_bytes(
         snap, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
         "--src-prefix=a/", "--dst-prefix=b/", "HEAD^", "HEAD", env=FIXED_ENV))
     (review / "commit.txt").write_bytes(git_bytes(snap, "log", "-1", "--format=%B", env=FIXED_ENV))
+    tracked = sorted(
+        p.decode("utf-8", errors="surrogateescape")
+        for p in filter(None, git_bytes(snap, "-c", "core.quotePath=false", "ls-files", "-z",
+                                        env=FIXED_ENV).split(b"\0"))
+    )
+    (review / "files.txt").write_text("\n".join(tracked) + ("\n" if tracked else ""), encoding="utf-8")
     changed = git_bytes(snap, "diff", "--name-only", "-z", "--diff-filter=MDT", "--no-renames",
                         "HEAD^", "HEAD", env=FIXED_ENV).split(b"\0")
     for raw in filter(None, changed):
