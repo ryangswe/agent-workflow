@@ -94,12 +94,146 @@ def pr_of(subject: str, body: str) -> tuple[int | None, str]:
 
 
 # ---------------------------------------------------------------------------------- snapshot
-def _extract(repo, rev: str, dest: Path) -> None:
+def _is_within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + os.sep)
+
+
+def _tar_member_parts(name: str) -> tuple[str, ...]:
+    if os.path.isabs(name) or name.startswith("/") or "\x00" in name:
+        raise RuntimeError(f"unsafe tar member path: {name!r}")
+    parts = []
+    for part in name.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            raise RuntimeError(f"unsafe tar member path: {name!r}")
+        parts.append(part)
+    if parts and parts[0].lower() == ".git":
+        raise RuntimeError(f"refusing tar member under .git: {name!r}")
+    return tuple(parts)
+
+
+def _safe_rel_parts(target: str) -> tuple[str, ...]:
+    if not target or os.path.isabs(target) or target.startswith("/") or "\x00" in target:
+        raise ValueError(f"unsafe target path: {target!r}")
+    parts = Path(target).parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"unsafe target path: {target!r}")
+    if parts[0].lower() == ".git":
+        raise ValueError(f"refusing to write under .git: {target!r}")
+    return parts
+
+
+def _ensure_real_dir(dest: Path, parts: tuple[str, ...], root: str,
+                     replace_non_dirs: bool = False) -> Path:
+    cur = dest
+    for part in parts:
+        cur = cur / part
+        if not _is_within(os.path.realpath(cur.parent), root):
+            raise RuntimeError(f"path escapes snapshot root: {cur}")
+        if cur.is_symlink():
+            if not replace_non_dirs:
+                raise RuntimeError(f"refusing to traverse symlink directory: {cur}")
+            cur.unlink()
+        elif cur.exists() and not cur.is_dir():
+            if not replace_non_dirs:
+                raise RuntimeError(f"expected directory, found file: {cur}")
+            cur.unlink()
+        cur.mkdir(exist_ok=True)
+        if cur.is_symlink() or not _is_within(os.path.realpath(cur), root):
+            raise RuntimeError(f"directory escapes snapshot root: {cur}")
+    return cur
+
+
+def _prepare_file_path(dest: Path, target: str) -> Path:
+    """Resolve `dest / target` inside `dest`, removing symlinks along parents and at target."""
+    parts = _safe_rel_parts(target)
+    root = os.path.realpath(dest)
+    parent = _ensure_real_dir(dest, parts[:-1], root, replace_non_dirs=True)
+    path = parent / parts[-1]
+    if path.is_symlink():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+    if path.is_symlink() or not _is_within(os.path.realpath(path), root):
+        raise RuntimeError(f"target path escapes snapshot root: {target!r}")
+    return path
+
+
+def _remove_file_path(dest: Path, target: str) -> None:
+    """Remove `dest / target` only when every parent component is a real directory inside `dest`."""
+    parts = _safe_rel_parts(target)
+    root = os.path.realpath(dest)
+    cur = dest
+    for part in parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink() or not cur.is_dir():
+            return
+        if not _is_within(os.path.realpath(cur), root):
+            raise RuntimeError(f"directory escapes snapshot root: {cur}")
+    path = cur / parts[-1]
+    if path.is_symlink():
+        path.unlink()
+    elif path.is_file():
+        if not _is_within(os.path.realpath(path), root):
+            raise RuntimeError(f"target path escapes snapshot root: {target!r}")
+        path.unlink()
+
+
+def _extract(repo, rev: str, dest: Path) -> list[str]:
+    """Extract a git archive safely into `dest`, neutralising external symlinks immediately."""
+    root = os.path.realpath(dest)
+    replaced: list[str] = []
+    symlinks: list[tuple[tuple[str, ...], tarfile.TarInfo]] = []
     with tarfile.open(fileobj=io.BytesIO(git_bytes(repo, "archive", "--format=tar", rev))) as t:
-        if sys.version_info >= (3, 12):
-            t.extractall(dest, filter="tar")
+        for m in t.getmembers():
+            parts = _tar_member_parts(m.name)
+            if not parts:
+                continue
+            if m.isdir():
+                _ensure_real_dir(dest, parts, root, replace_non_dirs=False)
+            elif m.isreg():
+                parent = _ensure_real_dir(dest, parts[:-1], root, replace_non_dirs=False)
+                target = parent / parts[-1]
+                if target.is_symlink() or target.is_dir():
+                    raise RuntimeError(f"cannot extract regular file over existing entry: {m.name!r}")
+                if not _is_within(os.path.realpath(target), root):
+                    raise RuntimeError(f"file escapes snapshot root: {m.name!r}")
+                src = t.extractfile(m)
+                if src is not None:
+                    with src, open(target, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                else:
+                    target.write_bytes(b"")
+                if target.is_symlink() or not _is_within(os.path.realpath(target), root):
+                    raise RuntimeError(f"file escapes snapshot root: {m.name!r}")
+                if m.mode & 0o100:
+                    os.chmod(target, 0o755)
+                os.utime(target, (m.mtime, m.mtime))
+            elif m.issym():
+                symlinks.append((parts, m))
+            else:
+                raise RuntimeError(f"unsupported tar member type for {m.name!r}")
+    for parts, m in symlinks:
+        parent = _ensure_real_dir(dest, parts[:-1], root, replace_non_dirs=False)
+        target = parent / parts[-1]
+        if target.is_dir() and not target.is_symlink():
+            raise RuntimeError(f"cannot extract symlink over directory: {m.name!r}")
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        link = m.linkname
+        parent_real = os.path.realpath(parent)
+        resolved = os.path.realpath(link if os.path.isabs(link) else os.path.join(parent_real, link))
+        if not _is_within(resolved, root):
+            target.write_text(
+                f"symlink -> {link} (points outside the snapshot; replaced for the eval)\n",
+                encoding="utf-8", errors="replace",
+            )
+            replaced.append(os.path.relpath(target, dest))
         else:
-            t.extractall(dest)
+            os.symlink(link, target)
+    replaced.extend(neutralise_symlinks(dest))
+    return replaced
 
 
 def _clear(dest: Path) -> None:
@@ -149,12 +283,10 @@ def _render_role_if_needed(text: str, target: str) -> str:
 
 def _overlay(dest: Path, config: dict, config_dir: Path) -> None:
     for target, source in (config.get("files") or {}).items():
-        path = dest / target
         if source is None:
-            if path.exists():
-                path.unlink()
+            _remove_file_path(dest, target)
             continue
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = _prepare_file_path(dest, target)
         text = _render_role_if_needed((config_dir / source).read_text(encoding="utf-8"), target)
         if (target.endswith(".claude/agents/reviewer.md") or target.endswith(".agents/agents/reviewer.md")) \
                 and config.get("frontmatter"):
@@ -177,7 +309,7 @@ def set_frontmatter(text: str, values: dict) -> str:
     return "---\n" + "\n".join(lines) + "\n---\n" + text[m.end():]
 
 
-def build_snapshot(repo, case: dict, config: dict, config_dir: Path, dest: Path) -> None:
+def build_snapshot(repo, case: dict, config: dict, config_dir: Path, dest: Path) -> list[str]:
     """dest gets a repo with two commits, base then PR, the reviewer under test in both, no history."""
     merge = case["merge"]
     base = case.get("base") or git(repo, "rev-parse", f"{merge}^1").strip()
@@ -190,7 +322,7 @@ def build_snapshot(repo, case: dict, config: dict, config_dir: Path, dest: Path)
     git(dest, "add", "-A", "-f", env=FIXED_ENV)
     git(dest, "commit", "-q", "--no-verify", "-m", "Base", env=FIXED_ENV)
     _clear(dest)
-    _extract(repo, merge, dest)
+    replaced = _extract(repo, merge, dest)
     _overlay(dest, config, config_dir)
     # Both versions can carry the same mtime and size, so git's stat cache would call a rewritten
     # file unchanged. An empty index makes the add hash every file again.
@@ -200,6 +332,7 @@ def build_snapshot(repo, case: dict, config: dict, config_dir: Path, dest: Path)
         "-m", f"{case.get('title', '')} (PR #{case.get('pr', '?')})", env=FIXED_ENV)
     git(dest, "reflog", "expire", "--expire=now", "--all", env=FIXED_ENV)
     git(dest, "gc", "-q", "--prune=now", env=FIXED_ENV)  # no unreachable objects either
+    return replaced
 
 
 def write_review_files(snap: Path) -> None:
@@ -239,18 +372,20 @@ def neutralise_symlinks(snap: Path) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(snap):
         if ".git" in dirnames:
             dirnames.remove(".git")
-        for name in dirnames + filenames:
+        for name in list(dirnames) + filenames:
             path = os.path.join(dirpath, name)
             if not os.path.islink(path):
                 continue
             target = os.path.realpath(path)
-            if target == root or target.startswith(root + os.sep):
+            if _is_within(target, root):
                 continue
             link = os.readlink(path)
             os.unlink(path)
             Path(path).write_text(f"symlink -> {link} (points outside the snapshot; replaced for "
-                                  "the eval)\n", encoding="utf-8")
+                                  "the eval)\n", encoding="utf-8", errors="replace")
             replaced.append(os.path.relpath(path, snap))
+            if name in dirnames:
+                dirnames.remove(name)
     return replaced
 
 
@@ -562,12 +697,13 @@ if __name__ == "__main__":
 
 def install_agy_sandbox(snap: Path) -> None:
     """Write an untracked Antigravity PreToolUse sandbox hook confining tools to the snapshot."""
-    agents_dir = snap / ".agents"
-    agents_dir.mkdir(parents=True, exist_ok=True)
-    script = agents_dir / "eval-sandbox.py"
+    root = os.path.realpath(snap)
+    script = _prepare_file_path(snap, ".agents/eval-sandbox.py")
     script.write_text(AGY_SANDBOX_SCRIPT, encoding="utf-8")
+    if script.is_symlink() or not _is_within(os.path.realpath(script), root):
+        raise RuntimeError("sandbox script path escaped snapshot root")
     os.chmod(script, 0o755)
-    hooks_path = agents_dir / "hooks.json"
+    hooks_path = _prepare_file_path(snap, ".agents/hooks.json")
     # Keep only our sandbox hook active so repo hooks cannot run shell commands during an eval.
     hooks = {
         "review-eval-sandbox": {
@@ -596,11 +732,12 @@ def run_one(repo, case: dict, config: dict, config_dir: Path, out_file: Path,
     record: dict = {"case": case["id"], "config": config["name"],
                     "started": dt.datetime.now(dt.timezone.utc).isoformat()}
     try:
-        build_snapshot(repo, case, config, config_dir, snap)
+        replaced = build_snapshot(repo, case, config, config_dir, snap)
         write_review_files(snap)
+        replaced = sorted(set(replaced) | set(neutralise_symlinks(snap)))
+        record["symlinks_replaced"] = replaced
         if config.get("output") in ("agy-json", "agy-stream"):
             install_agy_sandbox(snap)
-        record["symlinks_replaced"] = neutralise_symlinks(snap)
         if setup:
             setup(snap)
         plan = f"The plan it implements is at {case['plan']}. " if case.get("plan") else ""
@@ -970,11 +1107,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "snapshot":
         case = next(x for x in load_cases(args.cases) if x["id"] == args.case)
         config, cdir = load_config(args.config)
-        build_snapshot(args.repo, case, config, cdir, Path(args.out))
-        write_review_files(Path(args.out))
+        out_dir = Path(args.out)
+        build_snapshot(args.repo, case, config, cdir, out_dir)
+        write_review_files(out_dir)
+        neutralise_symlinks(out_dir)
         if config.get("output") in ("agy-json", "agy-stream"):
-            install_agy_sandbox(Path(args.out))
-        neutralise_symlinks(Path(args.out))
+            install_agy_sandbox(out_dir)
         print(args.out)
     elif args.cmd == "run":
         config, cdir = load_config(args.config)
