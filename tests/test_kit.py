@@ -11,9 +11,11 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -1906,6 +1908,195 @@ class TrustCheckoutAndPlantBreakTests(unittest.TestCase):
         self.assertEqual(r_timeout.returncode, 0, r_timeout.stdout + r_timeout.stderr)
         self.assertIn("RESULT: INCONCLUSIVE", r_timeout.stdout)
         self.assertEqual((wt / "src/calc.py").read_text(), "def add(a, b):\n    return a + b\n")
+
+    def _make_worktree(self, name: str = "disposable-wt") -> Path:
+        run("git", "checkout", "-qb", f"feat-{name}", cwd=self.p)
+        wt = self.repo.tmp / name
+        run("git", "worktree", "add", "--detach", "-q", str(wt), "HEAD", cwd=self.p)
+        return wt
+
+    def _wait_for_file(self, path: Path, timeout: float = 5.0) -> str:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if path.is_file():
+                text = path.read_text()
+                if text.endswith("\n"):
+                    return text
+            time.sleep(0.05)
+        self.fail(f"timed out waiting for {path}")
+
+    def _assert_dead(self, pid: int, timeout: float = 2.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        self.fail(f"process {pid} survived after plant-break.py exited")
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "POSIX process groups only")
+    def test_plant_break_signals_kill_detached_group_restore_file_and_clean_temp_log(self) -> None:
+        plant = self.p / ".agent-workflow/plant-break.py"
+        wt = self._make_worktree("sig-wt")
+        orig = (wt / "src/calc.py").read_text()
+        priv_tmp = self.repo.tmp / "plant-tmp"
+        priv_tmp.mkdir()
+        env = {**os.environ, "TMPDIR": str(priv_tmp), "TEMP": str(priv_tmp), "TMP": str(priv_tmp)}
+
+        sigs = [signal.SIGINT, signal.SIGTERM]
+        if hasattr(signal, "SIGHUP"):
+            sigs.append(signal.SIGHUP)
+
+        child_code = (
+            "import os, subprocess, sys, time\n"
+            "grand = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "with open(sys.argv[1], 'w') as f:\n"
+            "    f.write(f'{os.getpid()} {grand.pid}\\n')\n"
+            "time.sleep(60)\n"
+        )
+        for sig in sigs:
+            ready = self.repo.tmp / f"ready-{sig.name}.txt"
+            pids: list[int] = []
+            proc = subprocess.Popen(
+                [sys.executable, str(plant), "--repo", str(wt), "--file", "src/calc.py",
+                 "--find", "a + b", "--replace", "a - b", "--timeout", "30", "--",
+                 sys.executable, "-c", child_code, str(ready)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                pids = [int(x) for x in self._wait_for_file(ready).split()]
+                self.assertIn("a - b", (wt / "src/calc.py").read_text(), sig.name)
+                proc.send_signal(sig)
+                proc.communicate(timeout=10)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            try:
+                self.assertNotEqual(proc.returncode, 0, sig.name)
+                for pid in pids:
+                    self._assert_dead(pid)
+            finally:
+                for pid in pids:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+            self.assertEqual((wt / "src/calc.py").read_text(), orig, sig.name)
+            self.assertEqual(run("git", "status", "--porcelain", cwd=wt).stdout, "", sig.name)
+            self.assertEqual(list(priv_tmp.glob("plant-break-*.log")), [], sig.name)
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "POSIX process groups only")
+    def test_plant_break_masks_second_signal_during_cleanup_and_reaps_after_sigkill(self) -> None:
+        plant = self.p / ".agent-workflow/plant-break.py"
+        wt = self._make_worktree("double-sig-wt")
+        orig = (wt / "src/calc.py").read_text()
+        priv_tmp = self.repo.tmp / "plant-tmp-double"
+        priv_tmp.mkdir()
+        env = {**os.environ, "TMPDIR": str(priv_tmp), "TEMP": str(priv_tmp), "TMP": str(priv_tmp)}
+
+        # Child ignores SIGTERM so _kill_group must escalate to SIGKILL after KILL_WAIT; while
+        # plant-break.py is in finally:/_kill_group, a second SIGTERM + SIGINT must not abort
+        # cleanup or leave the file broken.
+        stubborn = (
+            "import os, signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "with open(sys.argv[1], 'w') as f:\n"
+            "    f.write(f'{os.getpid()}\\n')\n"
+            "time.sleep(60)\n"
+        )
+        ready = self.repo.tmp / "ready-stubborn.txt"
+        proc = subprocess.Popen(
+            [sys.executable, str(plant), "--repo", str(wt), "--file", "src/calc.py",
+             "--find", "a + b", "--replace", "a - b", "--timeout", "30", "--",
+             sys.executable, "-c", stubborn, str(ready)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            child_pid = int(self._wait_for_file(ready).strip())
+            proc.send_signal(signal.SIGTERM)
+            time.sleep(0.25)
+            proc.send_signal(signal.SIGTERM)
+            proc.send_signal(signal.SIGINT)
+            proc.communicate(timeout=15)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+        self._assert_dead(child_pid)
+        self.assertEqual((wt / "src/calc.py").read_text(), orig)
+        self.assertEqual(run("git", "status", "--porcelain", cwd=wt).stdout, "")
+        self.assertEqual(list(priv_tmp.glob("plant-break-*.log")), [])
+
+        # Unit check that _kill_group itself reaps a SIGTERM-ignoring child after SIGKILL.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_pb_mod", plant)
+        pb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pb)
+        child = subprocess.Popen(
+            [sys.executable, "-c",
+             "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"],
+            start_new_session=True,
+        )
+        try:
+            time.sleep(0.15)
+            old_wait = pb.KILL_WAIT
+            pb.KILL_WAIT = 0.2
+            try:
+                pb._kill_group(child)
+            finally:
+                pb.KILL_WAIT = old_wait
+            self.assertIsNotNone(child.poll(), "_kill_group must reap proc after SIGKILL")
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+    def test_plant_break_cleans_temp_log_on_popen_oserror_and_early_return(self) -> None:
+        plant = self.p / ".agent-workflow/plant-break.py"
+        wt = self._make_worktree("log-cleanup-wt")
+        orig = (wt / "src/calc.py").read_text()
+        priv_tmp = self.repo.tmp / "plant-tmp-err"
+        priv_tmp.mkdir()
+        env = {**os.environ, "TMPDIR": str(priv_tmp), "TEMP": str(priv_tmp), "TMP": str(priv_tmp)}
+
+        # Popen OSError (missing executable) must still restore target and delete temp log.
+        r_err = subprocess.run(
+            [sys.executable, str(plant), "--repo", str(wt), "--file", "src/calc.py",
+             "--find", "a + b", "--replace", "a - b", "--", "/nonexistent-plant-break-cmd-xyz"],
+            env=env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(r_err.returncode, 0)
+        self.assertEqual((wt / "src/calc.py").read_text(), orig)
+        self.assertEqual(list(priv_tmp.glob("plant-break-*.log")), [])
+
+        # Early `return 2` when `git diff --quiet` returns 0 must also delete temp log.
+        import importlib.util
+        import unittest.mock
+        spec = importlib.util.spec_from_file_location("_pb_mod_early", plant)
+        pb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pb)
+        real_git = pb._git
+
+        def fake_git(repo_path, *args):
+            if args[:2] == ("diff", "--quiet"):
+                return subprocess.CompletedProcess(["git"], 0, "", "")
+            return real_git(repo_path, *args)
+
+        with unittest.mock.patch.object(pb, "_git", side_effect=fake_git), \
+                unittest.mock.patch.object(tempfile, "tempdir", str(priv_tmp)):
+            code = pb.main(["--repo", str(wt), "--file", "src/calc.py",
+                            "--find", "a + b", "--replace", "a - b", "--",
+                            sys.executable, "-c", "pass"])
+        self.assertEqual(code, 2)
+        self.assertEqual((wt / "src/calc.py").read_text(), orig)
+        self.assertEqual(list(priv_tmp.glob("plant-break-*.log")), [])
 
 
 if __name__ == "__main__":

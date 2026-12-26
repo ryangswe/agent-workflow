@@ -392,27 +392,256 @@ class EndToEndTests(Fixture):
         cfg = self.cfgdir / "t.json"
         cfg.write_text(json.dumps(self.config))
         out = self.tmp / "runs"
-        before_snaps = set(Path(tempfile.gettempdir()).glob("review-eval-*/repo"))
+        eval_tmp = self.tmp / "eval-tmp"
+        eval_tmp.mkdir()
         argv = ["run", "--repo", str(self.repo), "--cases", str(cases), "--config", str(cfg),
                 "--runs", "3", "--out", str(out), "--skip-probe"]
-        self.assertEqual(ev.main(argv), 0)
-        rec = json.loads((out / "T/1/run-1.json").read_text())
-        self.assertIn("saw 2 commits", rec["findings"][0]["title"])
-        self.assertEqual(rec["cost_usd"], 0.25)
-        before = (out / "T/1/run-1.json").stat().st_mtime_ns
-        self.assertEqual(ev.main(argv), 0)  # resumable: finished runs are not redone
-        self.assertEqual((out / "T/1/run-1.json").stat().st_mtime_ns, before)
-        self.case["anchors"][0]["checked"] = False
-        cases.write_text(json.dumps(self.case) + "\n")
-        shutil.rmtree(out)
-        self.assertEqual(ev.main(argv), 1)  # unchecked anchors refuse to run
-        self.assertFalse(out.exists())
-        self.assertEqual(ev.main(argv + ["--allow-unchecked"]), 0)
-        table = ev.report(ev.load_cases(cases), out)
-        self.assertIn("| 1 | pilot | 3/3 |", table)
-        self.assertIn("| T | 1 | n/a | 3 | 0 | 0.25 |", table)
-        leaked = set(Path(tempfile.gettempdir()).glob("review-eval-*/repo")) - before_snaps
-        self.assertEqual(leaked, set())
+        with unittest.mock.patch.object(tempfile, "tempdir", str(eval_tmp)):
+            self.assertEqual(ev.main(argv), 0)
+            rec = json.loads((out / "T/1/run-1.json").read_text())
+            self.assertIn("saw 2 commits", rec["findings"][0]["title"])
+            self.assertEqual(rec["cost_usd"], 0.25)
+            before = (out / "T/1/run-1.json").stat().st_mtime_ns
+            self.assertEqual(ev.main(argv), 0)  # resumable: finished runs are not redone
+            self.assertEqual((out / "T/1/run-1.json").stat().st_mtime_ns, before)
+            self.case["anchors"][0]["checked"] = False
+            cases.write_text(json.dumps(self.case) + "\n")
+            shutil.rmtree(out)
+            self.assertEqual(ev.main(argv), 1)  # unchecked anchors refuse to run
+            self.assertFalse(out.exists())
+            self.assertEqual(ev.main(argv + ["--allow-unchecked"]), 0)
+            table = ev.report(ev.load_cases(cases), out)
+            self.assertIn("| 1 | pilot | 3/3 |", table)
+            self.assertIn("| T | 1 | n/a | 3 | 0 | 0.25 |", table)
+            self.assertEqual(list(Path(tempfile.gettempdir()).glob("review-eval-*/repo")), [])
+
+
+class SymlinkSecurityTests(Fixture):
+    def _commit_with_symlinks(self, links: dict[str, str]) -> str:
+        git(self.repo, "checkout", "-q", "-b", "sym-pr", self.merge + "^1")
+        for rel, target in links.items():
+            p = self.repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            elif p.is_symlink() or p.exists():
+                p.unlink()
+            os.symlink(target, p)
+        (self.repo / "app.py").write_text("def f(x):\n    y = x\n    return y / 0  # the bug\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "PR with symlinks (#99)")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def _agy_config(self, fake: Path, files: dict | None = None) -> dict:
+        return {
+            "name": "C-sym",
+            "files": files if files is not None else {".agents/agents/reviewer.md": "reviewer.md"},
+            "frontmatter": {"model": "gemini-4-neon-high", "effort": "high"},
+            "output": "agy-json",
+            "command": [sys.executable, str(fake), "{brief}"],
+        }
+
+    def test_overlay_never_writes_or_unlinks_through_external_or_internal_symlinks(self) -> None:
+        outside_dir = self.tmp / "outside-dir"
+        outside_dir.mkdir()
+        keep = outside_dir / "review-checklists.md"
+        keep.write_text("DO NOT DELETE\n")
+        outside_file = self.tmp / "outside.txt"
+        outside_file.write_text("ORIGINAL OUTSIDE\n")
+
+        merge = self._commit_with_symlinks({
+            ".claude": str(outside_dir),
+            ".agent-workflow": str(outside_dir),
+            "ext_target.md": str(outside_file),
+            "in_target.md": "app.py",
+        })
+        case = dict(self.case, merge=merge)
+        cfg = {
+            "name": "T",
+            "files": {
+                ".claude/agents/reviewer.md": "reviewer.md",
+                ".agent-workflow/review-checklists.md": None,
+                "ext_target.md": "checklists.md",
+                "in_target.md": "checklists.md",
+            },
+            "frontmatter": {"model": "sonnet"},
+        }
+        snap = self.tmp / "snap-overlay"
+        ev.build_snapshot(self.repo, case, cfg, self.cfgdir, snap)
+
+        self.assertFalse((outside_dir / "agents").exists())
+        self.assertEqual(keep.read_text(), "DO NOT DELETE\n")
+        self.assertEqual(outside_file.read_text(), "ORIGINAL OUTSIDE\n")
+        self.assertIn("y / 0", (snap / "app.py").read_text())
+        self.assertFalse((snap / ".claude").is_symlink())
+        self.assertTrue((snap / ".claude/agents/reviewer.md").is_file())
+        self.assertFalse((snap / "ext_target.md").is_symlink())
+        self.assertEqual((snap / "ext_target.md").read_text(), "new checklists under test\n")
+        self.assertFalse((snap / "in_target.md").is_symlink())
+        self.assertEqual((snap / "in_target.md").read_text(), "new checklists under test\n")
+
+        # Defense in depth: calling _overlay directly on a tree containing raw symlinks must also
+        # refuse to write or unlink through them.
+        direct = self.tmp / "direct-overlay"
+        direct.mkdir()
+        (direct / "tracked.py").write_text("tracked = 1\n")
+        os.symlink(outside_dir, direct / ".agent-workflow")
+        os.symlink(outside_file, direct / "ext_target.md")
+        os.symlink("tracked.py", direct / "in_target.md")
+        ev._overlay(direct, {
+            "files": {
+                ".agent-workflow/review-checklists.md": None,
+                "ext_target.md": "checklists.md",
+                "in_target.md": "checklists.md",
+            },
+        }, self.cfgdir)
+        self.assertEqual(keep.read_text(), "DO NOT DELETE\n")
+        self.assertEqual(outside_file.read_text(), "ORIGINAL OUTSIDE\n")
+        self.assertEqual((direct / "tracked.py").read_text(), "tracked = 1\n")
+        self.assertFalse((direct / "ext_target.md").is_symlink())
+        self.assertFalse((direct / "in_target.md").is_symlink())
+
+    def test_agy_sandbox_survives_external_agents_dir_symlink_and_never_writes_outside(self) -> None:
+        outside_dir = self.tmp / "outside-agents"
+        outside_dir.mkdir()
+        merge = self._commit_with_symlinks({".agents": str(outside_dir)})
+        case = dict(self.case, merge=merge)
+        cases = self.tmp / "cases.jsonl"
+        cases.write_text(json.dumps(case) + "\n")
+
+        fake = self.tmp / "check_sandbox.py"
+        fake.write_text(
+            "import json, os, subprocess, sys\n"
+            "snap = os.getcwd()\n"
+            "hooks = json.loads(open('.agents/hooks.json').read())\n"
+            "assert 'review-eval-sandbox' in hooks\n"
+            "p_deny = subprocess.run([sys.executable, '.agents/eval-sandbox.py'],\n"
+            "    input=json.dumps({'cwd': snap, 'toolCall': {'name': 'read_file', 'args': {'Path': '/etc/passwd'}}}),\n"
+            "    capture_output=True, text=True, check=True)\n"
+            "assert json.loads(p_deny.stdout)['decision'] == 'deny', p_deny.stdout\n"
+            "p_allow = subprocess.run([sys.executable, '.agents/eval-sandbox.py'],\n"
+            "    input=json.dumps({'cwd': snap, 'toolCall': {'name': 'read_file', 'args': {'Path': 'app.py'}}}),\n"
+            "    capture_output=True, text=True, check=True)\n"
+            "assert json.loads(p_allow.stdout)['decision'] == 'allow', p_allow.stdout\n"
+            "print(json.dumps({'status': 'SUCCESS', 'response': '```json\\n[]\\n```'}))\n"
+        )
+        # Test both with .agents overlay files and without (files={}) so install_agy_sandbox is
+        # exercised even when _overlay does not touch .agents.
+        for label, files in (("with-overlay", {".agents/agents/reviewer.md": "reviewer.md"}),
+                             ("no-overlay", {})):
+            cfg = self._agy_config(fake, files=files)
+            cfg_path = self.cfgdir / f"agy-{label}.json"
+            cfg_path.write_text(json.dumps(cfg))
+
+            snap_out = self.tmp / f"snap-cli-{label}"
+            self.assertEqual(ev.main(["snapshot", "--repo", str(self.repo), "--cases", str(cases),
+                                      "--case", case["id"], "--config", str(cfg_path),
+                                      "--out", str(snap_out)]), 0)
+            self.assertEqual(list(outside_dir.iterdir()), [], label)
+            self.assertTrue((snap_out / ".agents").is_dir(), label)
+            self.assertFalse((snap_out / ".agents").is_symlink(), label)
+            self.assertIn("review-eval-sandbox", json.loads((snap_out / ".agents/hooks.json").read_text()))
+            res = subprocess.run([sys.executable, str(snap_out / ".agents/eval-sandbox.py")],
+                                 input=json.dumps({"cwd": str(snap_out),
+                                                   "toolCall": {"name": "read_file",
+                                                                "args": {"Path": str(outside_dir)}}}),
+                                 capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(res.stdout)["decision"], "deny", label)
+
+            rec = ev.run_one(self.repo, case, cfg, self.cfgdir, self.tmp / f"run-{label}.json")
+            self.assertFalse(rec["infra_error"], (label, rec.get("stderr_tail")))
+            self.assertEqual(list(outside_dir.iterdir()), [], label)
+            self.assertIn(".agents", rec["symlinks_replaced"], label)
+
+    def test_agy_sandbox_survives_external_hook_file_symlinks_without_chmod_or_write_outside(self) -> None:
+        outside_py = self.tmp / "outside-sandbox.py"
+        outside_py.write_text("SAFE_PY\n")
+        os.chmod(outside_py, 0o644)
+        outside_hooks = self.tmp / "outside-hooks.json"
+        outside_hooks.write_text("SAFE_HOOKS\n")
+
+        merge = self._commit_with_symlinks({
+            ".agents/eval-sandbox.py": str(outside_py),
+            ".agents/hooks.json": str(outside_hooks),
+        })
+        case = dict(self.case, merge=merge)
+        cases = self.tmp / "cases.jsonl"
+        cases.write_text(json.dumps(case) + "\n")
+
+        fake = self.tmp / "check_files.py"
+        fake.write_text(
+            "import json, os, subprocess, sys\n"
+            "snap = os.getcwd()\n"
+            "hooks = json.loads(open('.agents/hooks.json').read())\n"
+            "assert 'review-eval-sandbox' in hooks\n"
+            "p = subprocess.run([sys.executable, '.agents/eval-sandbox.py'],\n"
+            "    input=json.dumps({'cwd': snap, 'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'id'}}}),\n"
+            "    capture_output=True, text=True, check=True)\n"
+            "assert json.loads(p.stdout)['decision'] == 'deny'\n"
+            "print(json.dumps({'status': 'SUCCESS', 'response': '```json\\n[]\\n```'}))\n"
+        )
+        cfg = self._agy_config(fake)
+        cfg_path = self.cfgdir / "agy-files.json"
+        cfg_path.write_text(json.dumps(cfg))
+
+        snap_out = self.tmp / "snap-hook-links"
+        self.assertEqual(ev.main(["snapshot", "--repo", str(self.repo), "--cases", str(cases),
+                                  "--case", case["id"], "--config", str(cfg_path),
+                                  "--out", str(snap_out)]), 0)
+        self.assertEqual(outside_py.read_text(), "SAFE_PY\n")
+        self.assertEqual(outside_py.stat().st_mode & 0o111, 0)
+        self.assertEqual(outside_hooks.read_text(), "SAFE_HOOKS\n")
+        self.assertFalse((snap_out / ".agents/eval-sandbox.py").is_symlink())
+        self.assertFalse((snap_out / ".agents/hooks.json").is_symlink())
+        self.assertIn("review-eval-sandbox", json.loads((snap_out / ".agents/hooks.json").read_text()))
+
+        rec = ev.run_one(self.repo, case, cfg, self.cfgdir, self.tmp / "run-hook-links.json")
+        self.assertFalse(rec["infra_error"], rec.get("stderr_tail"))
+        self.assertEqual(outside_py.read_text(), "SAFE_PY\n")
+        self.assertEqual(outside_py.stat().st_mode & 0o111, 0)
+        self.assertEqual(outside_hooks.read_text(), "SAFE_HOOKS\n")
+        self.assertIn(".agents/eval-sandbox.py", rec["symlinks_replaced"])
+        self.assertIn(".agents/hooks.json", rec["symlinks_replaced"])
+
+    def test_agy_sandbox_does_not_overwrite_tracked_files_via_internal_symlinks(self) -> None:
+        merge = self._commit_with_symlinks({
+            ".agents/eval-sandbox.py": "../app.py",
+            ".agents/hooks.json": "../app.py",
+        })
+        case = dict(self.case, merge=merge)
+        snap = self.tmp / "snap-internal-links"
+        ev.build_snapshot(self.repo, case, self.config, self.cfgdir, snap)
+        os.chmod(snap / "app.py", 0o644)
+        ev.neutralise_symlinks(snap)
+        ev.install_agy_sandbox(snap)
+
+        self.assertIn("y / 0", (snap / "app.py").read_text())
+        self.assertEqual((snap / "app.py").stat().st_mode & 0o111, 0)
+        self.assertFalse((snap / ".agents/eval-sandbox.py").is_symlink())
+        self.assertFalse((snap / ".agents/hooks.json").is_symlink())
+
+        # Also when .agents itself is an internal symlink to a tracked directory.
+        snap2 = self.tmp / "snap-internal-dir"
+        ev.build_snapshot(self.repo, self.case, self.config, self.cfgdir, snap2)
+        (snap2 / "src").mkdir()
+        (snap2 / "src/keep.py").write_text("keep = 1\n")
+        os.symlink("src", snap2 / ".agents")
+        ev.install_agy_sandbox(snap2)
+        self.assertFalse((snap2 / ".agents").is_symlink())
+        self.assertFalse((snap2 / "src/eval-sandbox.py").exists())
+        self.assertFalse((snap2 / "src/hooks.json").exists())
+        self.assertEqual((snap2 / "src/keep.py").read_text(), "keep = 1\n")
+
+    def test_chained_relative_symlinks_escaping_snapshot_are_neutralised(self) -> None:
+        merge = self._commit_with_symlinks({
+            "sub/back": "..",
+            "escape": "sub/back/..",
+        })
+        case = dict(self.case, merge=merge)
+        snap = self.tmp / "snap-chain"
+        ev.build_snapshot(self.repo, case, self.config, self.cfgdir, snap)
+        self.assertFalse((snap / "escape").is_symlink())
+        self.assertIn("points outside the snapshot", (snap / "escape").read_text())
 
 
 class FailureTests(Fixture):
@@ -550,7 +779,8 @@ class FailureTests(Fixture):
 class CommittedConfigsAndAntigravityTests(Fixture):
     def test_every_committed_config_resolves_and_builds_a_valid_snapshot(self) -> None:
         configs = sorted((TOOL / "configs").glob("*.json"))
-        self.assertGreaterEqual(len(configs), 5)
+        self.assertGreaterEqual(len(configs), 6)
+        self.assertIn("C-antigravity-nochecklists.json", [p.name for p in configs])
         for cfg_path in configs:
             cfg, cdir = ev.load_config(cfg_path)
             dest = self.tmp / f"snap-{cfg_path.stem}"

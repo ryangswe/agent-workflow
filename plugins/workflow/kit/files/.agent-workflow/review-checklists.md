@@ -99,6 +99,9 @@ a pointer, writes a manifest or index, or changes a step of an operator procedur
 5. Does it ship exactly what was approved: no extra or locally edited files, no unpinned inputs?
    If served or cached files change, does the version move, and does the old address keep
    working for as long as clients may still use it?
+6. Does every CI or release shell step that pipes commands (`cmd | filter`) enable
+   `set -euo pipefail` (or check each stage's exit code), so a broken build or failing binary
+   cannot exit 0 through a downstream filter?
 
 ## 4. Security and privacy
 

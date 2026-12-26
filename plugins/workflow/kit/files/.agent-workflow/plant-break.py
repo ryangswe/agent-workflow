@@ -83,6 +83,15 @@ def _kill_group(proc: subprocess.Popen) -> None:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=KILL_WAIT)
+                except subprocess.TimeoutExpired:
+                    pass
             return
         try:
             proc.wait(timeout=KILL_WAIT)
@@ -92,12 +101,21 @@ def _kill_group(proc: subprocess.Popen) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=KILL_WAIT)
+            except subprocess.TimeoutExpired:
+                pass
     else:
         proc.terminate()
         try:
             proc.wait(timeout=KILL_WAIT)
         except subprocess.TimeoutExpired:
             proc.kill()
+            try:
+                proc.wait(timeout=KILL_WAIT)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def _apply_edit(original: bytes, args: argparse.Namespace) -> bytes:
@@ -222,45 +240,73 @@ def main(argv: list[str] | None = None) -> int:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 2
 
+    managed_sigs = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGHUP"):
+        managed_sigs.append(signal.SIGHUP)
+    old_handlers = {sig: signal.getsignal(sig) for sig in managed_sigs}
+
+    def _mask_signals() -> None:
+        for sig in managed_sigs:
+            signal.signal(sig, signal.SIG_IGN)
+
+    def _handle_sigint(_signum, _frame):
+        _mask_signals()
+        raise KeyboardInterrupt
+
     def _handle_signal(signum, _frame):
+        _mask_signals()
         raise SystemExit(128 + signum)
 
-    old_term = signal.signal(signal.SIGTERM, _handle_signal)
-    old_hup = signal.signal(signal.SIGHUP, _handle_signal) if hasattr(signal, "SIGHUP") else None
-
-    with tempfile.NamedTemporaryFile(prefix="plant-break-", suffix=".log", delete=False) as tf:
-        log_path = Path(tf.name)
-
+    log_path: Path | None = None
+    proc: subprocess.Popen | None = None
+    planted_written = False
     timed_out = False
     code: int | None = None
     try:
-        target.write_bytes(planted)
-        _drop_pyc(target)
-        if _git(repo, "diff", "--quiet", "--", rel_posix).returncode == 0:
-            print("REFUSED: PLANT-NOT-APPLIED (git diff saw no change)", file=sys.stderr)
-            return 2
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-        with open(log_path, "wb") as out:
-            proc = subprocess.Popen(
-                cmd, cwd=repo, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                env=env, start_new_session=hasattr(os, "killpg"),
-            )
-            try:
-                code = proc.wait(timeout=max(args.timeout, 0.1))
-            except subprocess.TimeoutExpired:
-                timed_out = True
-            _kill_group(proc)
-    finally:
-        target.write_bytes(original)
-        _drop_pyc(target)
-        signal.signal(signal.SIGTERM, old_term)
-        if old_hup is not None:
-            signal.signal(signal.SIGHUP, old_hup)
+        if old_handlers[signal.SIGINT] != signal.SIG_IGN:
+            signal.signal(signal.SIGINT, _handle_sigint)
+        signal.signal(signal.SIGTERM, _handle_signal)
+        if hasattr(signal, "SIGHUP"):
+            signal.signal(signal.SIGHUP, _handle_signal)
 
-    try:
+        with tempfile.NamedTemporaryFile(prefix="plant-break-", suffix=".log", delete=False) as tf:
+            log_path = Path(tf.name)
+
+        try:
+            planted_written = True
+            target.write_bytes(planted)
+            _drop_pyc(target)
+            if _git(repo, "diff", "--quiet", "--", rel_posix).returncode == 0:
+                print("REFUSED: PLANT-NOT-APPLIED (git diff saw no change)", file=sys.stderr)
+                return 2
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            with open(log_path, "wb") as out:
+                proc = subprocess.Popen(
+                    cmd, cwd=repo, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                    env=env, start_new_session=hasattr(os, "killpg"),
+                )
+                try:
+                    code = proc.wait(timeout=max(args.timeout, 0.1))
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+        finally:
+            _mask_signals()
+            try:
+                if proc is not None:
+                    _kill_group(proc)
+            finally:
+                if planted_written:
+                    target.write_bytes(original)
+                    _drop_pyc(target)
+
         tail = _tail(log_path)
     finally:
-        log_path.unlink(missing_ok=True)
+        try:
+            if log_path is not None:
+                log_path.unlink(missing_ok=True)
+        finally:
+            for sig, handler in old_handlers.items():
+                signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
 
     diff_clean = _git(repo, "diff", "--quiet", "--", rel_posix).returncode == 0
     after = _porcelain_paths(repo)

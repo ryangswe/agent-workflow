@@ -19,7 +19,8 @@ reviewers' logins (`claude` and `agy` for the committed configs).
 - `configs/*.json`: one reviewer setup each: the files installed into the snapshot, the model and
   effort, and the command. `A-opus` is the rolling Opus baseline, `A-opus-5-6` pins `claude-opus-5-6`
   with checklists for apples-to-apples comparisons against `A-nochecklists`, `B-sonnet` runs Sonnet,
-  and `C-antigravity` runs a cross-model reviewer on Antigravity (`agy -p`, Gemini Neon High).
+  `C-antigravity` runs a cross-model reviewer on Antigravity (`agy -p`, Gemini Neon High), and
+  `C-antigravity-nochecklists` tests dropping the checklists on Antigravity.
   Neutral role files under `kit/roles/` are rendered into tool frontmatter automatically.
 - `candidates/<name>/`: a changed reviewer or checklist to measure before it goes into the kit,
   installed by a config of the same idea. When a candidate wins, its change moves into
